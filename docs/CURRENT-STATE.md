@@ -1,7 +1,9 @@
 # Current state and session handoff
 
-Audited **2026-11-25** on branch `msfs-hud-graphics-autopilot`, at the tested
-follow-up head `610e5b3498160c70830378ae0aba84893ef7d696`. The published
+Audited **2026-11-25** on the PR #9 follow-up line at source head
+`09b3a6de4428588132a2f73c2ca6decf6234f715`, with the local test-runner patch
+and handoff edits recorded below. This checkout is detached; the push target is
+`msfs-hud-graphics-autopilot`. The published
 baseline `a3d3879d16be7cad2a463071a0c034f698a532a7` includes the aircraft,
 material and onboarding documentation work and all 20 earlier Claude commits
 after `7ac72cf`. Its complete GitHub CI gate passed. The follow-up head also
@@ -105,16 +107,19 @@ Commands used the repo Node toolchain (`~/.local/node/bin` on PATH).
 | PR #6 `npm run build` | PASS | TypeScript and Vite production build; existing large-chunk warning |
 | PR #6 `npm run validate` | PASS | 6 files, 547 passed and 4 skipped |
 | PR #6 `npm audit` | PASS | Zero advisories after compatible updates; commit `ab9489fc414b48cd7199f1ad6c0f22368217ea57` |
-| Clean feature branch `npm test` | PASS | Vitest 4.1.12, four-worker default; 192 files, 2,542 passed and 4 skipped in 96.59 seconds |
-| Clean feature branch `npm run build` | PASS | TypeScript and Vite; 206 modules, 994.73 kB app chunk exceeds the existing 850 kB warning threshold |
-| Clean feature branch `npm run validate` | PASS | 6 files, 547 passed and 4 skipped |
-| Clean feature branch `npm audit` | PASS | Zero advisories after `npm ci` |
+| Four-worker `npm test` reproduction on this machine | FAIL | 190 files passed; 2,540 passed, 4 skipped; two CPU-heavy fleet geometry tests exceeded their 60-second limits after 334.65 seconds |
+| Focused timeout reproduction with one worker | PASS | The two timed-out cases passed serially; 25 unrelated cases skipped; 46.36 seconds |
+| Patched `npm test` with two-worker default | PASS | 192 files, 2,542 passed, 4 skipped in 226.72 seconds |
+| `npm run build` | PASS | TypeScript and Vite; 206 modules, 994.73 kB app chunk exceeds the existing 850 kB warning threshold |
+| `npm run validate` | PASS | 6 files, 547 passed and 4 skipped |
+| `npm audit --audit-level=low` | PASS | Zero vulnerabilities after network retry |
 
 Keep the untracked DG800 files in the original user checkout preserved and out
 of commits. They still have five known failing assertions and cause local
 typecheck errors. They are not present in this clean branch; the committed
-suite and production build pass. A four-worker default prevents the two
-fleet-heavy geometry suites from starving one another.
+suite and production build pass. The four-worker default timed out two
+fleet-heavy geometry tests in this environment; the two-worker default passes
+the full committed suite. Do not fold the separate DG800 WIP into this branch.
 
 ## Live GitHub state
 
@@ -122,14 +127,14 @@ Queried with `gh pr list` on 2026-11-25:
 
 | PR | Remote head | State/checks | Required next step |
 |---|---|---|---|
-| #9, simulator work | Source head `610e5b3`; docs-only CI follow-up `5cb8085` | CLEAN; CI verify passed with install, type-check, full tests, validation and production build | Continue the documented full-screen and fleet-wide texture work; do not merge without reviewing PR #8 dependency |
-| #8, shell UI | `dd97d411e12a29ad867b65f5a9da3a39f4288d66` | CLEAN; no checks | Confirm it remains an ancestor/subset of #9; no merge requested |
-| #6, Vitest 4 update | `ab9489fc414b48cd7199f1ad6c0f22368217ea57` | MERGEABLE; no checks configured on its `main` base | Isolated full gates and zero-vulnerability audit passed before push; review before merge |
+| #9, simulator work | `09b3a6de4428588132a2f73c2ca6decf6234f715` | CLEAN and MERGEABLE; `verify` passed on this exact head; no blocking review | Push the local runner fix after review, then verify CI on the new head; visual acceptance remains incomplete |
+| #8, shell UI | `dd97d411e12a29ad867b65f5a9da3a39f4288d66` | CLEAN and MERGEABLE; no checks configured | Its head is an ancestor of #9; no merge requested |
+| #6, Vitest 4 update | `ab9489fc414b48cd7199f1ad6c0f22368217ea57` | CLEAN and MERGEABLE; no checks configured on its base | Isolated full gates and zero-vulnerability audit passed; no merge requested |
 
-The follow-up's successful CI run is
-[here](https://github.com/DavidGartenberg/openhorizon/actions/runs/45652722425/job/139341195721).
+The exact-head follow-up CI run is
+[here](https://github.com/DavidGartenberg/openhorizon/actions/runs/45654148456/job/139346195177).
 The earlier baseline run is [here](https://github.com/DavidGartenberg/openhorizon/actions/runs/45518536711/job/138884185757).
-PRs #6 and #8 also had no blocking reviews and were MERGEABLE in this audit.
+All three open PRs had no blocking review decision and were MERGEABLE in this audit.
 PR #6 has no hosted checks on its `main` base. GitHub reports ten open
 Dependabot alerts on default `main`; the updated PR #6 lockfile audits clean,
 but the default-branch alerts remain until that PR is reviewed and merged. Do
