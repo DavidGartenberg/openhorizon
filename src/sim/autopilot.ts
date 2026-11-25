@@ -55,6 +55,8 @@ export type UnderlyingVerticalMode = 'PIT' | 'VS' | 'FLC'
 export interface AutopilotInputs {
   // ---- current aircraft state (primitives — decoupled from FlightData) ----
   iasKt: number
+  /** True airspeed, kt: the vertical-speed loop's gains scale with it (VS_GAIN_REF_TAS_KT). Falls back to iasKt. */
+  tasKt?: number
   altitudeFt: number
   verticalSpeedFpm: number
   headingDeg: number
@@ -161,6 +163,11 @@ export interface AutopilotState {
    *  arm request. See the comment above the vertical-mode block in
    *  `stepAutopilot` for the full story. */
   altsCaptured: boolean
+  /** ALT hold's vertical-speed limit, fpm: ALT_HOLD_MAX_VS_FPM, or the vertical speed the airplane had when ALTS captured, so
+   *  the level-off continues from the climb or descent it was in instead of stepping down to 700 fpm. */
+  altVsLimitFpm: number
+  /** The vertical-speed loop ran last step (so it can take over bumplessly when it did not). */
+  vsLoopActive: boolean
 
   // ---- primary control outputs, Controls-compatible [-1, 1] ----
   rollCmd: number
@@ -216,6 +223,8 @@ export function makeAutopilotState(): AutopilotState {
     verticalMode: 'PIT',
     verticalArmed: false,
     altsCaptured: false,
+    altVsLimitFpm: ALT_HOLD_MAX_VS_FPM,
+    vsLoopActive: false,
     rollCmd: 0,
     pitchCmd: 0,
     yawCmd: 0,
@@ -252,6 +261,8 @@ export function disconnect(state: AutopilotState): void {
   state.verticalMode = 'PIT'
   state.verticalArmed = false
   state.altsCaptured = false
+  state.altVsLimitFpm = ALT_HOLD_MAX_VS_FPM
+  state.vsLoopActive = false
   state.lastCommandedVerticalMode = 'PIT'
   state.rollCmd = 0
   state.pitchCmd = 0
@@ -288,6 +299,10 @@ export const MAX_BANK_DEG = 25
  *  cap. 6.5 fpm/ft = a 9.2 s first-order return. */
 export const ALT_HOLD_FPM_PER_FT = 6.5
 export const ALT_HOLD_MAX_VS_FPM = 700
+/** The vertical-speed loop's gains (pitch degrees per fpm) are for this true airspeed. A given pitch change makes a vertical
+ *  speed proportional to TAS, so at another speed they scale by VS_GAIN_REF_TAS_KT / TAS: tuned on a C172 near 100 kt, the
+ *  unscaled gains were about four times too strong for a jet at 280 kt and its altitude hold porpoised at ±10° pitch. */
+export const VS_GAIN_REF_TAS_KT = 100
 /** Commanded pitch-attitude cap for ALT/VS/FLC/GS — keeps captures gentle
  *  rather than commanding an aggressive attitude off a large error. */
 export const MAX_PITCH_CMD_DEG = 10
@@ -491,9 +506,12 @@ function rateLimit(current: number, target: number, maxRatePerSec: number, dt: n
 export function altsLeadFt(verticalSpeedFpm: number, decelFpmPerS = ALTS_DECEL_FPM_PER_S): number {
   const vFtS = Math.abs(verticalSpeedFpm) / 60
   const aFtS2 = Math.max(decelFpmPerS, 1) / 60
+  // Capture where ALT hold's first-order level-off (ALT_HOLD_FPM_PER_FT) asks for exactly the vertical speed the airplane
+  // has: the command is then continuous through the capture and decays smoothly (2000 fpm: from ~310 ft out, easing off at
+  // ~220 fpm/s). Never later than the kinematic stopping distance at the assumed deceleration.
   // ±20 ft floor (9B): the kinematic lead is 0 at zero VS, so ALTS armed
   // in LEVEL flight at the bugged altitude could never capture.
-  return Math.max((vFtS * vFtS) / (2 * aFtS2), 20)
+  return Math.max(Math.abs(verticalSpeedFpm) / ALT_HOLD_FPM_PER_FT, (vFtS * vFtS) / (2 * aFtS2), 20)
 }
 
 // ---- vertical pitch-target control laws (outer loops) ----
@@ -502,8 +520,31 @@ export function altsLeadFt(verticalSpeedFpm: number, decelFpmPerS = ALTS_DECEL_F
  *  modes (PIT/ALT/VS/FLC), plus its trim-eligibility. GS is handled
  *  separately (see stepAutopilot) since its error source is glideslope
  *  deviation, not altitude/VS/IAS. */
+/** The vertical-speed loop (VS mode and, through ALT's vertical-speed command, ALT hold): gains per fpm scaled to the true
+ *  airspeed, derivative on the MEASURED vertical speed (a command that steps — an ALTS capture, a new VS selection — gives no
+ *  derivative kick), and a bumpless takeover: when it did not run last step it starts from the airplane's present pitch, not
+ *  from a stale integrator. */
+function vsLoopPitch(state: AutopilotState, vsCmdFpm: number, dt: number, inputs: AutopilotInputs): number {
+  const k = clamp(VS_GAIN_REF_TAS_KT / Math.max(inputs.tasKt ?? inputs.iasKt, 40), 0.15, 1.5)
+  const kp = 0.016 * k, ki = 0.003 * k, kd = 0.002 * k, iMax = 3000 / k
+  const mem = state.vsPitch
+  const error = vsCmdFpm - inputs.verticalSpeedFpm
+  if (!state.vsLoopActive) {
+    mem.prevMeasurement = inputs.verticalSpeedFpm
+    mem.integrator = clamp((inputs.pitchDeg - kp * error) / ki, -iMax, iMax)
+  }
+  state.vsLoopActive = true
+  mem.integrator = clamp(mem.integrator + error * dt, -iMax, iMax)
+  const vsRate = dt > 1e-6 ? (inputs.verticalSpeedFpm - mem.prevMeasurement) / dt : 0
+  mem.prevMeasurement = inputs.verticalSpeedFpm
+  mem.prevError = error
+  // The damping term is held to ±3° so a jump in the vertical-speed reading (a sensor glitch, a reset) cannot slam the pitch.
+  return clamp(kp * error + ki * mem.integrator + clamp(-kd * vsRate, -3, 3), -MAX_PITCH_CMD_DEG, MAX_PITCH_CMD_DEG)
+}
+
 function verticalPitchTarget(mode: UnderlyingVerticalMode | 'ALT', state: AutopilotState, dt: number, inputs: AutopilotInputs): number {
   if (mode === 'PIT') {
+    state.vsLoopActive = false
     return clamp(inputs.pitchCommandDeg, -30, 30)
   }
   if (mode === 'ALT') {
@@ -515,15 +556,18 @@ function verticalPitchTarget(mode: UnderlyingVerticalMode | 'ALT', state: Autopi
     // overshoot, and its steady pitch offset lives in the VS loop's
     // integrator, so the hold stays on altitude through speed changes.
     const error = inputs.altitudeBugFt - inputs.altitudeFt // +ft = need to climb
-    const vsCmd = clamp(error * ALT_HOLD_FPM_PER_FT, -ALT_HOLD_MAX_VS_FPM, ALT_HOLD_MAX_VS_FPM)
-    return clamp(pidUpdate(state.vsPitch, vsCmd - inputs.verticalSpeedFpm, dt, 0.016, 0.003, 0.002, 3000), -MAX_PITCH_CMD_DEG, MAX_PITCH_CMD_DEG)
+    const limit = Math.max(state.altVsLimitFpm, ALT_HOLD_MAX_VS_FPM)
+    const vsCmd = clamp(error * ALT_HOLD_FPM_PER_FT, -limit, limit)
+    // Once the level-off has slowed below the ordinary limit, the ordinary limit is back.
+    if (Math.abs(vsCmd) < ALT_HOLD_MAX_VS_FPM) state.altVsLimitFpm = ALT_HOLD_MAX_VS_FPM
+    return vsLoopPitch(state, vsCmd, dt, inputs)
   }
   if (mode === 'VS') {
-    const error = inputs.vsTargetFpm - inputs.verticalSpeedFpm // +fpm = need more climb rate
-    return clamp(pidUpdate(state.vsPitch, error, dt, 0.016, 0.003, 0.002, 3000), -MAX_PITCH_CMD_DEG, MAX_PITCH_CMD_DEG)
+    return vsLoopPitch(state, inputs.vsTargetFpm, dt, inputs) // +fpm = climb
   }
   // FLC: pitch-FOR-airspeed. error = current - target: too fast -> pitch up
   // (bleed speed, climb faster); too slow -> pitch down (regain speed).
+  state.vsLoopActive = false
   const error = inputs.iasKt - inputs.iasTargetKt
   return clamp(pidUpdate(state.flcPitch, error, dt, 0.4, 0.02, 0.05, 50), -MAX_PITCH_CMD_DEG, MAX_PITCH_CMD_DEG)
 }
@@ -552,6 +596,7 @@ export function stepAutopilot(state: AutopilotState, dt: number, inputs: Autopil
         pid.prevMeasurement = 0
       }
       state.navTrackIntegral = 0
+      state.vsLoopActive = false
     }
     state.masterEnabled = inputs.masterEnabled
     if (enteringDisconnectedFromPriorCall) state.justDisconnected = false
@@ -772,6 +817,7 @@ export function stepAutopilot(state: AutopilotState, dt: number, inputs: Autopil
       state.verticalMode = inputs.verticalMode
       state.verticalArmed = inputs.verticalMode === 'ALTS' || inputs.verticalMode === 'GS'
       state.altsCaptured = false
+      state.altVsLimitFpm = ALT_HOLD_MAX_VS_FPM
     }
   }
 
@@ -794,6 +840,7 @@ export function stepAutopilot(state: AutopilotState, dt: number, inputs: Autopil
         state.verticalArmed = false
         state.altsCaptured = true
         state.lastCommandedVerticalMode = 'ALT'
+        state.altVsLimitFpm = Math.max(ALT_HOLD_MAX_VS_FPM, Math.abs(inputs.verticalSpeedFpm))
       }
     }
   } else {
@@ -820,6 +867,7 @@ export function stepAutopilot(state: AutopilotState, dt: number, inputs: Autopil
       // needs a steeper path whose steady pitch offset the old 0.5° could
       // never null — the narrowing beam then amplified the standoff to
       // 0.53 fraction near DH (reviewer finding, now a regression test).
+      state.vsLoopActive = false
       targetPitchDeg = clamp(
         pidUpdate(state.gsPitch, -inputs.glideslopeDeviation * gsRangeFactor(inputs), dt, 6, 0.5, 1, 6),
         -MAX_PITCH_CMD_DEG, MAX_PITCH_CMD_DEG,

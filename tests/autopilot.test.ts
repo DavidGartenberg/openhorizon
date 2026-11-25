@@ -807,6 +807,8 @@ describe('9B: engagement edge + level ALTS capture', () => {
       altitudeBugFt: 3000, vsTargetFpm: 0, iasTargetKt: 100, bankCommandDeg: 0, pitchCommandDeg: 0,
       navDeviation: 0, glideslopeDeviation: 0,
     })
-    expect(Math.abs(s.vsPitch.integrator)).toBeLessThan(wound * 0.05 + 0.1)
+    // The engaged loop starts from the airplane's present pitch (2°), not from the wound-up integrator: bumpless, no dump.
+    expect(Math.abs(s.vsPitch.integrator)).toBeLessThan(wound * 0.5)
+    expect(Math.abs(s.fdPitchDeg - 2)).toBeLessThan(0.5)
   })
 })

@@ -3234,6 +3234,7 @@ function advanceFrame(elapsed: number, now: number): void {
         yawOverride: al?.yawCmd,
         underlyingVerticalMode: apUnderlying,
         iasKt: aircraft.data.kias,
+        tasKt: aircraft.data.ktas,
         altitudeFt: aircraft.data.altitudeFt,
         verticalSpeedFpm: aircraft.data.verticalSpeedFpm,
         headingDeg: aircraft.data.headingDeg,
