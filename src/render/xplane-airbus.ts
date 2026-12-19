@@ -1,7 +1,6 @@
 import { drawNativeEcam, ECAM_IMAGES, type EcamArt } from '../cockpit/airbus-ecam'
-import { A333_PFD_ART, drawAirbusEwd, drawAirbusPfd, type AirbusPfdArt } from '../cockpit/airbus-displays'
-import type { BoeingPfdInput } from '../cockpit/boeing-displays'
-import type { BoeingEicasInput } from '../cockpit/boeing-displays'
+import { A333_ND_ART, A333_PFD_ART, drawAirbusEwd, drawAirbusPfd, type AirbusPfdArt } from '../cockpit/airbus-displays'
+import { drawBoeingNd, type AirbusNdArt, type BoeingEicasInput, type BoeingNdInput, type BoeingPfdInput } from '../cockpit/boeing-displays'
 import * as THREE from 'three'
 import { ROSTER } from '../sim/aircraft/roster'
 import { jetProfileFor } from './jet-profiles'
@@ -67,6 +66,7 @@ export class XpAirbusPanel {
   private readonly fcuArt: AirbusFcuArt = {}
   private readonly ecamArt: EcamArt = {}
   private readonly pfdArt: AirbusPfdArt = {}
+  private readonly ndArt: AirbusNdArt = {}
   readonly warnings: string[] = []
   private disposed = false
 
@@ -98,6 +98,8 @@ export class XpAirbusPanel {
         loadImage(`cockpit_3d/generic/${name}.png`, img => { this.ecamArt[key as keyof EcamArt] = img })),
       ...Object.entries(A333_PFD_ART).map(([key, path]) =>
         loadImage(`cockpit_3d/generic/${path}.png`, img => { this.pfdArt[key as keyof AirbusPfdArt] = img })),
+      ...Object.entries(A333_ND_ART).map(([key, path]) =>
+        loadImage(`cockpit_3d/generic/${path}.png`, img => { this.ndArt[key as keyof AirbusNdArt] = img })),
     ])
   }
 
@@ -124,6 +126,10 @@ export class XpAirbusPanel {
 
   pfd(input: BoeingPfdInput, navSource: 'gps' | 'vor' | 'loc' = 'loc'): void {
     this.display('captPfd', (ctx, size) => drawAirbusPfd(ctx, size, input, navSource, this.pfdArt))
+  }
+
+  nd(input: BoeingNdInput): void {
+    this.display('captNd', (ctx, size) => drawBoeingNd(ctx, size, input, 'airbus', this.ndArt))
   }
 
   commit(): void { this.texture.needsUpdate = true }

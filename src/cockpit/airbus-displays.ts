@@ -30,6 +30,12 @@ export const A333_PFD_ART = {
 } as const
 export type AirbusPfdArt = Partial<Record<keyof typeof A333_PFD_ART, CanvasImageSource & { naturalWidth: number; naturalHeight: number }>>
 
+export const A333_ND_ART = {
+  rose: 'ND/large_rose-1',
+  range: 'ND/arc_range_circle-1',
+  heading: 'ND/heading_mark-1',
+} as const
+
 function pitchOffset(pitch: number): number {
   const points = [[-30, 128], [-20, 94], [-10, 54], [-5, 28], [20, -112], [25, -138], [30, -156]] as const
   const p = clamp(pitch, -30, 30)

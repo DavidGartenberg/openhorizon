@@ -354,13 +354,27 @@ export interface BoeingNdInput {
   glideRingNm?: number
 }
 
-export function drawBoeingNd(c: Ctx, S: number, d: BoeingNdInput, style: 'boeing' | 'airbus' = 'boeing'): void {
+export interface AirbusNdArt {
+  rose?: CanvasImageSource & { naturalWidth: number; naturalHeight: number }
+  range?: CanvasImageSource & { naturalWidth: number; naturalHeight: number }
+  heading?: CanvasImageSource & { naturalWidth: number; naturalHeight: number }
+}
+
+export function drawBoeingNd(c: Ctx, S: number, d: BoeingNdInput, style: 'boeing' | 'airbus' = 'boeing', art?: AirbusNdArt): void {
   const activeRoute = style === 'airbus' ? C.green : C.magenta
   const selectedHeading = style === 'airbus' ? C.cyan : C.magenta
   const k = S / 768
+  const nativeArt = style === 'airbus' && !!art?.rose && !!art.range && !!art.heading
   c.fillStyle = C.black
   c.fillRect(0, 0, S, S)
-  const ox = 384 * k, oy = 650 * k, R = 560 * k
+  const ox = nativeArt ? 251 : 384 * k, oy = nativeArt ? 411 : 650 * k, R = nativeArt ? 249 : 560 * k
+  if (nativeArt) {
+    c.save()
+    c.beginPath(); c.rect(2, 44, 498, 170); c.clip()
+    c.translate(251, 411); c.rotate(-d.hdgDeg * Math.PI / 180)
+    c.drawImage(art!.rose!, -362, -362)
+    c.restore()
+  }
   const pxPerNm = R / d.rangeNm
   const toXY = (nN: number, nE: number): [number, number] => {
     const a = (-d.hdgDeg * Math.PI) / 180
@@ -379,7 +393,7 @@ export function drawBoeingNd(c: Ctx, S: number, d: BoeingNdInput, style: 'boeing
   // Half-range ring (dashed).
   c.strokeStyle = C.white; c.lineWidth = 1.5 * k
   c.setLineDash([10 * k, 10 * k])
-  c.beginPath(); c.arc(ox, oy, R / 2, Math.PI * 1.22, Math.PI * 1.78); c.stroke()
+  if (!nativeArt) { c.beginPath(); c.arc(ox, oy, R / 2, Math.PI * 1.22, Math.PI * 1.78); c.stroke() }
   c.setLineDash([])
   txt(c, String(d.rangeNm / 2), ox - (R / 2) * 0.82, oy - (R / 2) * 0.62, 18 * k)
   // Airspace outlines and the engine-out glide ring (GA).
@@ -442,29 +456,38 @@ export function drawBoeingNd(c: Ctx, S: number, d: BoeingNdInput, style: 'boeing
   line(d.selHdgDeg, selectedHeading, true)
   line(d.trackDeg, C.white, false)
   c.restore()
-  // Compass arc.
-  c.strokeStyle = C.white; c.lineWidth = 2.5 * k
-  c.beginPath(); c.arc(ox, oy, R, Math.PI * 1.22, Math.PI * 1.78); c.stroke()
-  for (let h = Math.floor(d.hdgDeg / 5) * 5 - 50; h <= d.hdgDeg + 50; h += 5) {
-    const a = ((h - d.hdgDeg - 90) * Math.PI) / 180
-    const rel = h - d.hdgDeg
-    if (Math.abs(rel) > 50) continue
-    const len = (h % 10 === 0 ? 20 : 10) * k
-    c.beginPath(); c.moveTo(ox + Math.cos(a) * R, oy + Math.sin(a) * R); c.lineTo(ox + Math.cos(a) * (R - len), oy + Math.sin(a) * (R - len)); c.stroke()
-    if (h % 30 === 0) txt(c, String((((h % 360) + 360) % 360) / 10), ox + Math.cos(a) * (R - 40 * k), oy + Math.sin(a) * (R - 40 * k), 20 * k)
+  if (nativeArt) {
+    c.save()
+    c.drawImage(art!.range!, -4, 324)
+    c.drawImage(art!.heading!, 243, 74)
+    c.restore()
+  } else {
+    // Compass arc.
+    c.strokeStyle = C.white; c.lineWidth = 2.5 * k
+    c.beginPath(); c.arc(ox, oy, R, Math.PI * 1.22, Math.PI * 1.78); c.stroke()
+    for (let h = Math.floor(d.hdgDeg / 5) * 5 - 50; h <= d.hdgDeg + 50; h += 5) {
+      const a = ((h - d.hdgDeg - 90) * Math.PI) / 180
+      const rel = h - d.hdgDeg
+      if (Math.abs(rel) > 50) continue
+      const len = (h % 10 === 0 ? 20 : 10) * k
+      c.beginPath(); c.moveTo(ox + Math.cos(a) * R, oy + Math.sin(a) * R); c.lineTo(ox + Math.cos(a) * (R - len), oy + Math.sin(a) * (R - len)); c.stroke()
+      if (h % 30 === 0) txt(c, String((((h % 360) + 360) % 360) / 10), ox + Math.cos(a) * (R - 40 * k), oy + Math.sin(a) * (R - 40 * k), 20 * k)
+    }
+    const sa = ((d.selHdgDeg - d.hdgDeg - 90) * Math.PI) / 180
+    if (Math.abs((((d.selHdgDeg - d.hdgDeg) % 360) + 540) % 360 - 180) <= 50) {
+      c.strokeStyle = selectedHeading; c.lineWidth = 3 * k
+      c.beginPath(); c.rect(ox + Math.cos(sa) * R - 9 * k, oy + Math.sin(sa) * R - 6 * k, 18 * k, 12 * k); c.stroke()
+    }
+    // Heading box + pointer.
+    c.fillStyle = C.black; c.strokeStyle = C.white; c.lineWidth = 2 * k
+    c.fillRect(ox - 40 * k, 52 * k, 80 * k, 34 * k); c.strokeRect(ox - 40 * k, 52 * k, 80 * k, 34 * k)
+    c.fillStyle = C.white
+    c.beginPath(); c.moveTo(ox, oy - R + 2 * k); c.lineTo(ox - 9 * k, oy - R - 14 * k); c.lineTo(ox + 9 * k, oy - R - 14 * k); c.closePath(); c.fill()
   }
-  const sa = ((d.selHdgDeg - d.hdgDeg - 90) * Math.PI) / 180
-  if (Math.abs((((d.selHdgDeg - d.hdgDeg) % 360) + 540) % 360 - 180) <= 50) {
-    c.strokeStyle = selectedHeading; c.lineWidth = 3 * k
-    c.beginPath(); c.rect(ox + Math.cos(sa) * R - 9 * k, oy + Math.sin(sa) * R - 6 * k, 18 * k, 12 * k); c.stroke()
+  if (!nativeArt) {
+    txt(c, String(Math.round(((d.hdgDeg % 360) + 360) % 360) || 360).padStart(3, '0'), ox, 70 * k, 26 * k)
+    txt(c, 'HDG', ox - 80 * k, 70 * k, 18 * k, C.green); txt(c, 'MAG', ox + 78 * k, 70 * k, 18 * k, C.green)
   }
-  // Heading box + pointer.
-  c.fillStyle = C.black; c.strokeStyle = C.white; c.lineWidth = 2 * k
-  c.fillRect(ox - 40 * k, 52 * k, 80 * k, 34 * k); c.strokeRect(ox - 40 * k, 52 * k, 80 * k, 34 * k)
-  txt(c, String(Math.round(((d.hdgDeg % 360) + 360) % 360) || 360).padStart(3, '0'), ox, 70 * k, 26 * k)
-  txt(c, 'HDG', ox - 80 * k, 70 * k, 18 * k, C.green); txt(c, 'MAG', ox + 78 * k, 70 * k, 18 * k, C.green)
-  c.fillStyle = C.white
-  c.beginPath(); c.moveTo(ox, oy - R + 2 * k); c.lineTo(ox - 9 * k, oy - R - 14 * k); c.lineTo(ox + 9 * k, oy - R - 14 * k); c.closePath(); c.fill()
   // Own-ship triangle.
   c.strokeStyle = C.white; c.lineWidth = 3 * k
   c.beginPath(); c.moveTo(ox, oy - 26 * k); c.lineTo(ox - 14 * k, oy + 12 * k); c.lineTo(ox + 14 * k, oy + 12 * k); c.closePath(); c.stroke()

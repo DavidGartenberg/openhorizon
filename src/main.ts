@@ -3039,7 +3039,7 @@ function update737Deck(d: typeof aircraft.data, nav: ReturnType<typeof computeTu
   if (xpCockpit?.airbusPanel) {
     const p = xpCockpit.airbusPanel
     p.pfd(makeBoeingPfdInput(d, nav, iasKt, altFt, vsFpm), apState.lateralMode === 'NAV' ? lastGpsLegCourse === undefined ? 'vor' : 'gps' : 'loc')
-    p.display('captNd', (c, size) => drawBoeingNd(c, size, ndIn, 'airbus'))
+    p.nd(ndIn)
     p.upper(eng)
     p.display('lower', (c, size) => drawAirbusSystems(c, size, {
       fuelKg: eng.fuelKg, gearPosition: aircraft.gearPos, flapDegrees: aircraft.flapsDeg, speedbrake: aircraft.spoilerPos, tatC: eng.tatC,

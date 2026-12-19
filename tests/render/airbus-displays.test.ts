@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { drawAirbusEwd, drawAirbusPfd, drawAirbusSystems, type AirbusPfdArt } from '../../src/cockpit/airbus-displays'
+import { drawBoeingNd, type AirbusNdArt } from '../../src/cockpit/boeing-displays'
 import { makeRecordingCtx } from './canvas-stub'
 
 it('shows live Airbus flight modes and current flight data without Boeing annunciations', () => {
@@ -39,6 +40,21 @@ it('uses the installed A330 PFD background and pitch ladder at the ACF screen po
   expect(c.calls.filter(call => call.fn === 'drawImage').map(call => call.args.slice(0, 3))).toEqual([
     [art.horizon, -150, -480], [art.horizonTicks, 105, 122], [art.background, 3, 5],
   ])
+})
+
+it('uses installed A330 ND rose, range arc and heading marker at the authored screen positions', () => {
+  const c = makeRecordingCtx()
+  const art = {
+    rose: { naturalWidth: 724, naturalHeight: 724 },
+    range: { naturalWidth: 510, naturalHeight: 92 },
+    heading: { naturalWidth: 16, naturalHeight: 36 },
+  } as unknown as AirbusNdArt
+  drawBoeingNd(c, 502, { hdgDeg: 282, trackDeg: 280, selHdgDeg: 284, gsKt: 133, tasKt: 142, windDirDeg: 270, windKt: 9, rangeNm: 40, airports: [], route: [], traffic: [], wx: [] }, 'airbus', art)
+  const images = c.calls.filter(call => call.fn === 'drawImage')
+  expect(images.map(call => call.args.slice(0, 3))).toEqual([
+    [art.rose, -362, -362], [art.range, -4, 324], [art.heading, 243, 74],
+  ])
+  expect(c.calls.some(call => call.fn === 'arc' && call.args[2] === 560 * 502 / 768)).toBe(false)
 })
 
 it('draws each actual engine and uses live systems data for fuel, gear and speedbrake', () => {
