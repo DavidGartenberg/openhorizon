@@ -11,9 +11,12 @@ passed, 4 skipped), `npm run validate` passed (589 passed, 4 skipped), and
 `npm run build` passed (208 modules; existing 850 kB chunk warning; output
 1,016.82 kB). Focused Airbus ECAM and Boeing artwork tests passed (14 tests).
 The code and handoff commits were pushed to `msfs-hud-graphics-autopilot`.
-GitHub reports PR #9 exact head `f681c852d292e820e9e37f6c060a4c679c99676e`
-MERGEABLE and its hosted `verify` job passed all stages in run
+The exact code commit `f681c852d292e820e9e37f6c060a4c679c99676e` passed all
+hosted `verify` stages in run
 [50444147363](https://github.com/DavidGartenberg/openhorizon/actions/runs/50444147363).
+The subsequent documentation-only PR head
+`8f8564a8c381cd02b25a4674d43d934dc0706c8a` also passed all hosted stages in
+run [50444310629](https://github.com/DavidGartenberg/openhorizon/actions/runs/50444310629).
 The open-PR audit found #6, #8, #9 and #10 all MERGEABLE with no blocking
 review decision; #6, #8 and #10 have no configured checks. PRs #6 and #8 have
 no new source changes in this follow-up. GitHub reports ten Dependabot alerts
@@ -162,12 +165,14 @@ Queried with `gh pr list` on 2026-12-18 after the push:
 
 | PR | Remote head | State/checks | Required next step |
 |---|---|---|---|
-| #9, simulator work | `f681c852d292e820e9e37f6c060a4c679c99676e` | MERGEABLE; exact-head `verify` passed; no blocking review | Airbus screen fidelity, full-fleet visual and material acceptance remain incomplete |
+| #9, simulator work | `8f8564a8c381cd02b25a4674d43d934dc0706c8a` | MERGEABLE; exact-head `verify` passed; no blocking review | Airbus screen fidelity, full-fleet visual and material acceptance remain incomplete |
 | #8, shell UI | `dd97d411e12a29ad867b65f5a9da3a39f4288d66` | CLEAN and MERGEABLE; no checks configured | Its head is an ancestor of #9; no merge requested |
 | #6, Vitest 4 update | `ab9489fc414b48cd7199f1ad6c0f22368217ea57` | CLEAN and MERGEABLE; no checks configured on its base | Isolated full gates and zero-vulnerability audit passed; no merge requested |
 
-The exact-head CI run for the ECAM follow-up is
-[here](https://github.com/DavidGartenberg/openhorizon/actions/runs/50444147363).
+The exact-head CI run for the ECAM code change is
+[here](https://github.com/DavidGartenberg/openhorizon/actions/runs/50444147363);
+the final docs-only head also passed
+[here](https://github.com/DavidGartenberg/openhorizon/actions/runs/50444310629).
 The exact-head CI run for the fleet import is
 [here](https://github.com/DavidGartenberg/openhorizon/actions/runs/50440857966/job/155636518516).
 The previous follow-up CI run is
