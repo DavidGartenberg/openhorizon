@@ -2,9 +2,8 @@
 
 Audited **2026-12-18** in a detached follow-up checkout based on PR #9 remote
 head `09b3a6de4428588132a2f73c2ca6decf6234f715`. Local commits include the
-worker-cap change (`2ef898e`) and reviewed AP altitude-capture fix
-(`716a082`, `c2fb26f`); current uncommitted integration and runner changes are
-recorded below. Push target: `msfs-hud-graphics-autopilot`. The published
+worker-cap change (`2ef898e`), reviewed AP altitude-capture fix
+(`716a082`, `c2fb26f`), and X-Plane fleet import (`ca1a7d4`). The published
 baseline `a3d3879d16be7cad2a463071a0c034f698a532a7` includes the aircraft,
 material and onboarding documentation work and all 20 earlier Claude commits
 after `7ac72cf`. Its complete GitHub CI gate passed. The follow-up head also
@@ -132,15 +131,17 @@ the separate DG800 WIP into this branch.
 
 ## Live GitHub state
 
-Queried with `gh pr list` on 2026-11-25:
+Queried with `gh pr list` on 2026-12-18:
 
 | PR | Remote head | State/checks | Required next step |
 |---|---|---|---|
-| #9, simulator work | `09b3a6de4428588132a2f73c2ca6decf6234f715` | CLEAN and MERGEABLE; `verify` passed on this exact head; no blocking review | Push the reviewed AP/autothrottle and runner follow-up, then verify CI on its new head; visual acceptance remains incomplete |
+| #9, simulator work | `ca1a7d4f671de69ce95c946b613b094aa0d410f1` | CLEAN and MERGEABLE; exact-head `verify` passed; no blocking review | Airbus screen fidelity, full-fleet visual and material acceptance remain incomplete |
 | #8, shell UI | `dd97d411e12a29ad867b65f5a9da3a39f4288d66` | CLEAN and MERGEABLE; no checks configured | Its head is an ancestor of #9; no merge requested |
 | #6, Vitest 4 update | `ab9489fc414b48cd7199f1ad6c0f22368217ea57` | CLEAN and MERGEABLE; no checks configured on its base | Isolated full gates and zero-vulnerability audit passed; no merge requested |
 
-The exact-head follow-up CI run is
+The exact-head CI run for the fleet import is
+[here](https://github.com/DavidGartenberg/openhorizon/actions/runs/50440857966/job/155636518516).
+The previous follow-up CI run is
 [here](https://github.com/DavidGartenberg/openhorizon/actions/runs/45654148456/job/139346195177).
 The earlier baseline run is [here](https://github.com/DavidGartenberg/openhorizon/actions/runs/45518536711/job/138884185757).
 All three open PRs had no blocking review decision and were MERGEABLE in this audit.
@@ -154,10 +155,10 @@ installed X-Plane asset bytes or derived artwork; they stream locally through
 ## Worktree and known limits
 
 - The original Airbus, Boeing artwork, materials, OBJ8 decals, AP LOC conversion
-  and onboarding documentation were published in `a3d3879`. This follow-up adds
-  native FCU glyphs, corrects Boeing spoiler/old-shader paint, stabilizes the
-  vertical-mode handoff and bounds Vitest workers/timeouts. Review `git diff` and
-  `git status --short` before staging further changes.
+  and onboarding documentation were published in `a3d3879`. Follow-ups add
+  native FCU glyphs, correct Boeing spoiler/old-shader paint, stabilize vertical
+  mode capture, bound Vitest workers/timeouts and import the installed fixed-wing
+  types. These changes are pushed through `ca1a7d4`; the worktree is clean.
   Do not stage `tests/dg800-*.test.ts`.
 - The goal's fleet-wide texture requirement is incomplete. Non-A333 Airbus
   exteriors still retain procedural paint; some other types still use procedural
