@@ -181,6 +181,9 @@ fighters have dry thrust only (no afterburner, no supersonic flight, the F-14's 
 
 Recorded in `PROGRESS.md` (overnight shift): overhead switches are resting positions, the lower DU shows modelled
 readouts, one autopilot stands behind CMD A/B, and only the airliner exteriors take X-Plane liveries (two at a time).
+The A330 PFD background, pitch ladder, horizon and FMA column frames use installed X-Plane art with live OpenHorizon
+data layered on top; the remaining PFD graphics and other Airbus displays are still recreated and have not passed
+pixel-by-pixel comparison against a running X-Plane reference.
 Airports: sea the elevation data puts beyond 13.5 km of a below-sea field (the Dutch coast) and reclaimed land of fields above 20 m is
 not handled; terminal heights come from OpenStreetMap; seaplane bases exist but there is no floatplane physics; the
 shoreline where a level area meets the sea is stepped at the terrain's cell size; the parked airplanes are scenery

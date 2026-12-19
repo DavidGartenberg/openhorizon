@@ -2,6 +2,18 @@
 
 ## Latest follow-up (2026-12-19)
 
+Local source commit `6946238` extends the native A330 PFD integration with the
+installed X-Plane FMA column frames. They are drawn at their measured native
+positions when all frame assets load; the existing separator fallback remains
+available. Focused Airbus display tests passed (10); the full default `npm test`
+passed (195 files, 2,644 passed, 4 skipped), `npm run validate` passed (589
+passed, 4 skipped), and `npm run build` passed (208 modules; existing 850 kB
+chunk warning, 1,018.76 kB output chunk). Browser QA again loaded A333, fitted
+A320 and fitted A388 with 18 objects, 775 controls and zero warnings; A388
+night rendered. This adds native FMA framing, not pixel identity for all PFD
+elements or the ND/EWD. No running X-Plane screenshot comparison was made.
+
+
 Local source commit `27935ec` makes the Airbus ND load the installed A330 rose,
 range arc and heading marker from `/xp/` and overlays live simulator route,
 weather, traffic and guidance data. `XpAirbusPanel.nd` is the shared path used
