@@ -81,29 +81,26 @@ describe('the light-airplane cockpit manifest', () => {
   })
 })
 
+const expectedDevices: Record<string, string[]> = {
+  C172: ['GNS530_1', 'GNS430_2'],
+  SF50: ['G1000_PFD1', 'G1000_MFD'],
+}
 const XP = process.env.XPLANE_DIR ?? '/Users/davidgartenberg/X-Plane 12/Aircraft/Laminar Research'
 describe.skipIf(!fs.existsSync(XP))('the manifest matches the X-Plane install', () => {
-  it('every object, click map and panel art is there, and every object parses cleanly', () => {
-    for (const k of MODELS) {
-      const m = XP_GA_COCKPITS[k]!
-      const files = [...m.objs.map(path), m.panelObj]
-      for (const f of files) {
-        const full = `${XP}/${m.folder}/${f}`
-        expect(fs.existsSync(full), full).toBe(true)
-        const p = parseObj8(fs.readFileSync(full, 'latin1'), { hitBoxes: true })
-        expect(p.draws.length, f).toBeGreaterThan(0)
-        expect(p.warnings.filter((w) => /malformed|invalid index|exceeds/.test(w)), f).toEqual([])
-      }
-      if (m.ga!.panelBackground) expect(fs.existsSync(`${XP}/${m.folder}/${m.ga!.panelBackground}`), k).toBe(true)
-    }
-  })
-
-  it('names the screens that show this simulator\'s displays', () => {
+  it.each(MODELS)('%s has valid installed cockpit objects, panel art and click map', k => {
+    const m = XP_GA_COCKPITS[k]!
     const devices = new Set<string>()
-    for (const k of MODELS) {
-      const m = XP_GA_COCKPITS[k]!
-      for (const f of m.objs.map(path)) for (const d of parseObj8(fs.readFileSync(`${XP}/${m.folder}/${f}`, 'latin1')).draws) if (d.device) devices.add(d.device)
+    for (const f of new Set([...m.objs.map(path), m.panelObj])) {
+      const full = `${XP}/${m.folder}/${f}`
+      expect(fs.existsSync(full), full).toBe(true)
+      const parsed = parseObj8(fs.readFileSync(full, 'latin1'), { hitBoxes: true })
+      expect(parsed.draws.length, f).toBeGreaterThan(0)
+      expect(parsed.warnings.filter(w => /malformed|invalid index|exceeds/.test(w)), f).toEqual([])
+      if (m.objs.some(obj => path(obj) === f)) {
+        for (const draw of parsed.draws) if (draw.device) devices.add(draw.device)
+      }
     }
-    for (const d of ['G1000_PFD1', 'G1000_MFD', 'GNS530_1', 'GNS430_2']) expect(devices).toContain(d)
-  })
+    if (m.ga!.panelBackground) expect(fs.existsSync(`${XP}/${m.folder}/${m.ga!.panelBackground}`), k).toBe(true)
+    for (const name of expectedDevices[k] ?? []) expect(devices, k).toContain(name)
+  }, 600000)
 })

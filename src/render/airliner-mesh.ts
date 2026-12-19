@@ -101,12 +101,13 @@ export function buildAirliner(cfg: AirlinerCfg): AircraftMesh {
     const chordAt = (fy: number): number => rootChord - (rootChord - tipChord) * (fy - y0) / (y1 - y0)
     const teXAt = (fy: number): number => wingRootX - Math.tan(sweep) * (fy - y0) - chordAt(fy)
     const panel = taperedPanel(wingRootX, rootChord, tipLeX, tipChord, side * y0, side * y1, R * 0.16, BELLY)
-    if (boeing) markBoeingSurface(panel,'wing',side)
+    const mainWingFraction = cfg.winglet === 'raked' ? (y1 - y0) / (halfSpan - y0) : 1
+    if (boeing) markBoeingSurface(panel, 'wing', side, 'panel', false, [0, mainWingFraction])
     panel.position.y = -wingDrop
     wingGroup.add(panel)
     if (cfg.winglet === 'raked') {
       const tip = taperedPanel(tipLeX, tipChord, tipLeX - tipChord*.65, tipChord*.18, side*y1, side*halfSpan, R*.045, BELLY)
-      if (boeing) markBoeingSurface(tip,'wing',side,'panel',false,[.9,1])
+      if (boeing) markBoeingSurface(tip,'wing',side,'panel',false,[mainWingFraction,1])
       tip.position.y = -wingDrop
       wingGroup.add(tip)
     } else if (cfg.winglet !== 'none') {
@@ -195,7 +196,7 @@ export function buildAirliner(cfg: AirlinerCfg): AircraftMesh {
       const depth = chord * 0.19
       const panel = new THREE.Mesh(new THREE.BoxGeometry(Math.max(sy1 - sy0 - 0.1, 0.2), 0.05, depth), SURFACE)
       panel.name = `spoilerPanel-${side < 0 ? 'left' : 'right'}-${i + 1}`
-      if (boeing) markBoeingSurface(panel, 'spoiler', side, 'box')
+      if (boeing) markBoeingSurface(panel, 'spoiler', side, 'box', false, [i / spoilerCount, (i + 1) / spoilerCount])
       panel.position.set(0, 0.02, depth / 2)
       panel.castShadow = true
       pivot.add(panel)

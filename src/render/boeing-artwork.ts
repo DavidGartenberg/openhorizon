@@ -163,6 +163,12 @@ export async function upgradeBoeingArtwork(ship:AircraftMesh,key:string,load:()=
   try{
     const pack=await load()
     if(!pack||disposed)return
+    const missing = new Set<BoeingSurface>()
+    ship.group.traverse(object => {
+      const fit = object.userData.boeingSurface as BoeingSurfaceFit | undefined
+      if (fit && !pack.charts[fit.kind]) missing.add(fit.kind)
+    })
+    if (missing.size) throw new Error('Missing Boeing artwork: ' + [...missing].join(', '))
     const applied:Partial<Record<BoeingSurface,number>>={}
     ship.group.traverse(o=>{
       if(!(o instanceof THREE.Mesh)||!(o.material instanceof THREE.MeshStandardMaterial))return

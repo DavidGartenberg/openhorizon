@@ -1,3 +1,6 @@
+import { drawNativeEcam, ECAM_IMAGES, type EcamArt } from '../cockpit/airbus-ecam'
+import { drawAirbusEwd } from '../cockpit/airbus-displays'
+import type { BoeingEicasInput } from '../cockpit/boeing-displays'
 import * as THREE from 'three'
 import { ROSTER } from '../sim/aircraft/roster'
 import { jetProfileFor } from './jet-profiles'
@@ -61,6 +64,7 @@ export class XpAirbusPanel {
   readonly texture: THREE.CanvasTexture
   private readonly ctx: CanvasRenderingContext2D
   private readonly fcuArt: AirbusFcuArt = {}
+  private readonly ecamArt: EcamArt = {}
   readonly warnings: string[] = []
   private disposed = false
 
@@ -77,15 +81,20 @@ export class XpAirbusPanel {
 
   /** Load original FCU glyphs; failed assets keep readable live-value fallbacks. */
   async load(base: string): Promise<void> {
-    await Promise.all(Object.entries(A333_FCU_ART).map(async ([key, spec]) => {
+    const loadImage = async (path: string, assign: (image: HTMLImageElement) => void) => {
       const img = new Image()
-      const ready = new Promise<void>((resolve, reject) => { img.onload = () => resolve(); img.onerror = reject })
-      img.src = base + spec.path.split('/').map(encodeURIComponent).join('/')
+      img.src = base + path.split('/').map(encodeURIComponent).join('/')
       try {
-        await ready
-        if (!this.disposed) this.fcuArt[key as keyof AirbusFcuArt] = img
-      } catch { if (!this.disposed) this.warnings.push(`Airbus FCU art missing: ${spec.path}`) }
-    }))
+        await img.decode()
+        if (!this.disposed) assign(img)
+      } catch { if (!this.disposed) this.warnings.push(`Airbus panel art missing: ${path}`) }
+    }
+    await Promise.all([
+      ...Object.entries(A333_FCU_ART).map(([key, spec]) =>
+        loadImage(spec.path, img => { this.fcuArt[key as keyof AirbusFcuArt] = img })),
+      ...Object.entries(ECAM_IMAGES).map(([key, name]) =>
+        loadImage(`cockpit_3d/generic/${name}.png`, img => { this.ecamArt[key as keyof EcamArt] = img })),
+    ])
   }
 
   display(name: keyof typeof XP_A333_DISPLAYS, draw: (ctx: CanvasRenderingContext2D, size: number) => void): void {
@@ -93,6 +102,12 @@ export class XpAirbusPanel {
     c.save(); c.beginPath(); c.rect(x, y, w, h); c.clip(); c.translate(x, y)
     c.fillStyle = '#050706'; c.fillRect(0, 0, w, h)
     draw(c, Math.min(w, h)); c.restore()
+  }
+
+  upper(engine: BoeingEicasInput): void {
+    this.display('upper', (ctx, size) => {
+      if (!drawNativeEcam(ctx, engine, this.ecamArt)) drawAirbusEwd(ctx, size, engine)
+    })
   }
 
   copy(from: 'captPfd' | 'captNd', to: 'foPfd' | 'foNd'): void {

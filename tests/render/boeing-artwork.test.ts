@@ -50,6 +50,19 @@ describe('Boeing artwork preserves the actual player airplane', () => {
     expect(ship.propDisc).toBe(propDisc)
   })
 
+  it('keeps one coherent livery when an installed chart is missing', async () => {
+    const ship = buildPlayerAircraft('B77W')
+    const shell = ship.group.getObjectByName('continuousJetSkin') as THREE.Mesh
+    const original = shell.material
+    const pack: BoeingArtworkPack = {
+      charts: { body: { color: new THREE.DataTexture(new Uint8Array(4), 1, 1), finish: null, slots: 1 } },
+      evidence: { donor: 'B738', charts: ['body'], pixels: 1 },
+    }
+    await upgradeBoeingArtwork(ship, 'B77W', async () => pack)
+    expect(shell.material === original).toBe(true)
+    expect(ship.group.userData.localAssetError).toContain('spoiler')
+  })
+
   it.each(['737','B744','B77W'])('replaces old surface maps with fitted X-Plane paint on %s while retaining geometry, engine count and animation', async key => {
     const ship = buildPlayerAircraft(key)
     const shell = ship.group.getObjectByName('continuousJetSkin') as THREE.Mesh
@@ -85,6 +98,23 @@ describe('Boeing artwork preserves the actual player airplane', () => {
     expect(ship.surfaces).toBe(s); expect(ship.propDisc).toBe(prop)
     const spoilers:THREE.Mesh[]=[]
     ship.group.traverse(o=>{if(o instanceof THREE.Mesh && typeof o.parent?.userData.rank==='number')spoilers.push(o)})
+    if (key === 'B77W') {
+      const extent = (mesh: THREE.Mesh) => {
+        const uv = mesh.geometry.getAttribute('boeingUv')
+        const u = Array.from({ length: uv.count }, (_, i) => uv.getX(i))
+        return [Math.min(...u), Math.max(...u)]
+      }
+      for (const kind of ['wing', 'spoiler']) {
+        for (const side of [-1, 1]) {
+          const spans = tagged.filter(mesh => mesh.userData.boeingSurface.kind === kind &&
+            mesh.userData.boeingSurface.side === side).map(extent).sort((a, b) => a[0]! - b[0]!)
+          expect(spans.length).toBeGreaterThan(1)
+          expect(spans[0]![0]).toBeCloseTo(0)
+          for (let i = 1; i < spans.length; i++) expect(spans[i]![0]).toBeCloseTo(spans[i-1]![1]!)
+          expect(spans.at(-1)![1]).toBeCloseTo(1)
+        }
+      }
+    }
     if(key!=='737') {
       expect(spoilers.length).toBeGreaterThanOrEqual(10)
       expect(spoilers.every(o=>(o.material as THREE.Material).userData.boeingArtwork?.surface==='spoiler')).toBe(true)

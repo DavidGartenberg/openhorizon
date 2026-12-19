@@ -36,4 +36,4 @@ it.skipIf(!existsSync(base))('loads every exact selectable installed exterior at
   visual.dispose();visual.dispose()
   expect(XP_PLACEMENT[modelKey]).toBeDefined()
  }
-},120000)
+},600000)

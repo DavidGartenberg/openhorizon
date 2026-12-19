@@ -17,6 +17,10 @@ first. Preserve the two untracked DG800 tests; they contain separate user WIP.
 
 ## Active goal: X-Plane aircraft visuals and GitHub
 
+The most recent verified upstream revision for this audit is `d670557`, including Claude's Vite 6.4.6 lockfile. Its [GitHub verification](https://github.com/DavidGartenberg/openhorizon/actions/runs/50441216896/job/155637764549) passed. The local suite on that revision passed 2,627 tests with 4 skips.
+
+The subsequent paint and display changes use one continuous donor chart across the Boeing spoiler bank and raked wingtip. Missing required charts leave the previous complete paint scheme intact. The two-engine Airbus upper display draws installed ECAM images with live N1, EGT, fuel flow and total fuel. EPR and N3 show the installed unavailable symbol. The four-engine display retains four live engine columns. An isolated A333 cockpit loaded 18 objects and 775 controls with zero warnings. Matching captures from running X-Plane and fleet-wide paint inspection remain outstanding.
+
 ### Airbus cockpit
 
 - `src/render/xplane-airbus.ts` selects the installed A330-300 flight deck for

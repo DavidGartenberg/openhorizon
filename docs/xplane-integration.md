@@ -21,9 +21,7 @@ return 404, and procedural airplanes/cockpits and airport fallbacks remain.
 
 ## What is drawn from X-Plane, and what drives it
 
-**Exteriors** (`src/render/local-aircraft.ts`, `xplane-manifest.ts`, `xplane-obj8.ts`): ten installed
-models (172, 737-800, A330-300, MD-82, SR22, Baron 58, Super Cub, ASK 21, Citation X,
-King Air C90B) are exact for their types.
+**Exteriors** (`src/render/local-aircraft.ts`, `xplane-manifest.ts`, `xplane-obj8.ts`): the 18 fixed-wing models listed under [the whole install](#the-whole-install-as-flyable-types-2026-11-26) have exact exterior mappings.
 `xplane-proxy.ts` selects a scaled installed donor for many other player types
 with up to two engines. Traffic also uses donor selection (`traffic-model.ts`),
 with shared geometry and gear/flap/prop appearance inferred from kinematics.

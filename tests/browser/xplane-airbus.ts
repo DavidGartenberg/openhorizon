@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { drawAirbusEwd, drawAirbusPfd, drawAirbusSystems } from '../../src/cockpit/airbus-displays'
+import { drawAirbusPfd, drawAirbusSystems } from '../../src/cockpit/airbus-displays'
 import { drawBoeingNd, drawIsfd } from '../../src/cockpit/boeing-displays'
 import { ROSTER } from '../../src/sim/aircraft/roster'
 import { airbusCockpitFit, makeAirbusDatarefReader, XP_COCKPIT_A333 } from '../../src/render/xplane-airbus'
@@ -66,7 +66,7 @@ load.onclick = async () => {
     const sample = { iasKt: 138, altFt: 2460, pitchDeg: 4, rollDeg: -3, baroInHg: 29.92 }
     p.display('captPfd', (c, s) => drawAirbusPfd(c, s, { ...sample, trendKt10s: 3, mach: .22, selSpeedKt: 150, vmoKt: 330, stallKt: 117, slipDeg: .2, selAltFt: 3000, vsFpm: -530, hdgDeg: 282, selHdgDeg: 284, trackDeg: 280, radioAltFt: 2350, onGround: false, gs: .2, loc: -.25, fma: { at: 'MCP SPD', pitch: 'G/S', pitchArmed: '', roll: 'VOR/LOC', rollArmed: '', ap: 'CMD' } }))
     p.display('captNd', (c, s) => drawBoeingNd(c, s, { hdgDeg: 282, trackDeg: 280, selHdgDeg: 284, gsKt: 133, tasKt: 142, windDirDeg: 270, windKt: 9, rangeNm: 40, airports: [{ id: 'KSFO', nN: 2, nE: -8 }], route: [{ id: 'FIX01', nN: 3, nE: -3, active: false }, { id: 'KSFO', nN: 2, nE: -8, active: true }], traffic: [], wx: [] }, 'airbus'))
-    p.display('upper', (c, s) => drawAirbusEwd(c, s, { n1Pct: Array(spec.powerplant.kind === 'jet' ? spec.powerplant.count : 2).fill(64), n1RedlinePct: 104, n1CommandPct: 65, egtC: [421, 418, 422, 420], ffKgH: [1240, 1245, 1242, 1248], fuelKg: [12004, 11916], tatC: 4, reverse: false }))
+    p.upper({ n1Pct: Array(spec.powerplant.kind === 'jet' ? spec.powerplant.count : 2).fill(64), n1RedlinePct: 104, n1CommandPct: 65, egtC: [421, 418, 422, 420], ffKgH: [1240, 1245, 1242, 1248], fuelKg: [12004, 11916], tatC: 4, reverse: false })
     p.display('lower', (c, s) => drawAirbusSystems(c, s, { fuelKg: [12004, 11916], gearPosition: 1, flapDegrees: 15, speedbrake: .37, tatC: 4 }))
     p.display('standby', (c, s) => drawIsfd(c, s, sample))
     p.copy('captPfd', 'foPfd'); p.copy('captNd', 'foNd'); p.fcu({ iasKt: 150, hdgDeg: 284, altFt: 3000, vsFpm: -530, vsActive: true }); p.commit()

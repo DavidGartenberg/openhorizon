@@ -1,8 +1,6 @@
 # OpenHorizon: start a new session
 
-Last audited on **2026-11-26**, PR #9 follow-up source revision `09b3a6d` plus
-the local autopilot, autothrottle and test-runner follow-up. Begin with the
-dated working-tree and verification snapshot in [CURRENT-STATE.md](CURRENT-STATE.md).
+Start with [CURRENT-STATE.md](CURRENT-STATE.md) for the verified revision, open visual checks and pending work. Check the current branch before relying on a dated result.
 
 ## First five minutes
 
