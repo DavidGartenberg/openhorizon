@@ -1,5 +1,23 @@
 # Current state and session handoff
 
+## Latest follow-up (2026-12-19)
+
+Local source commit `27935ec` makes the Airbus ND load the installed A330 rose, range arc and heading marker
+from `/xp/` and overlays live simulator route, weather, traffic and guidance
+data. `XpAirbusPanel.nd` is the shared path used by the live simulator and its
+diagnostic page. The ACF-derived placements and local image dimensions are
+covered by a regression test. This is a native-art integration, not pixel
+identity with a running X-Plane ND.
+
+Verification on this worktree: full `npm test` passed (195 files, 2,644 passed,
+4 skipped); `npm run validate` passed (589 passed, 4 skipped); `npm run build`
+passed (208 modules, existing 850 kB chunk warning, 1,018.42 kB output chunk).
+Isolated browser QA loaded A333, fitted A320 and fitted A388 with 18 objects,
+775 controls and zero warnings; A388 night rendered and the browser logged no
+warnings/errors. No X-Plane screenshot comparison was made. Source is committed
+locally; push and exact-head GitHub CI remain pending. The user's 5173 flight
+was not opened or reloaded.
+
 ## Latest follow-up (2026-12-18)
 
 The code follow-up is committed locally as `f9df5ff0b7c99d197a7bee82b85f22c4138fa35e`
@@ -164,6 +182,10 @@ Commands used the repo Node toolchain (`~/.local/node/bin` on PATH).
 | Airbus PFD follow-up `npm run validate` | PASS | 589 passed and 4 skipped |
 | Airbus PFD follow-up `npm run build` | PASS | TypeScript and Vite; 208 modules, 1,017.86 kB app chunk exceeds the existing 850 kB warning threshold |
 | Airbus PFD browser QA | PASS | A333/A320/A388: 18 objects, 775 controls, zero warnings; A388 day and night rendered |
+| Airbus ND follow-up `npm test` | PASS | 195 files, 2,644 passed and 4 skipped |
+| Airbus ND follow-up `npm run validate` | PASS | 589 passed and 4 skipped |
+| Airbus ND follow-up `npm run build` | PASS | TypeScript and Vite; 208 modules, 1,018.42 kB app chunk exceeds the existing 850 kB warning threshold |
+| Airbus ND browser QA | PASS | A333/A320/A388: 18 objects, 775 controls, zero warnings; A388 night rendered; no browser warnings/errors |
 
 Keep the untracked DG800 files in the original user checkout preserved and out
 of commits. They still have five known failing assertions and cause local

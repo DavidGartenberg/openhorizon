@@ -112,17 +112,21 @@ layout remains the A330 donor layout.
 
 `XpAirbusPanel` draws into the measured 2048 × 1024 screen atlas. Main supplies
 live aircraft/AP/navigation/engine/fuel state to dedicated Airbus PFD, ND, EWD,
-systems and standby draws. The FO screens copy the captain's view. The systems
-page covers implemented fuel/configuration data. MCDU geometry currently uses
-the shared flight-information display. AP2 and managed speed/vertical schedules
-remain unsupported. Selected heading, altitude, speed and VS controls use the
-existing AP and autothrottle paths. LOC has its own localizer-only action.
+systems and standby draws. The Airbus PFD uses the installed A330 background,
+horizon and normal-law ladder art; the ND layers the installed rose, range arc
+and heading marker beneath live OpenHorizon route, weather, traffic and guidance
+symbology. Both screens load those images from the local X-Plane asset stream.
+The FO screens copy the captain's view. The systems page covers implemented
+fuel/configuration data. MCDU geometry currently uses the shared flight-
+information display. AP2 and managed speed/vertical schedules remain
+unsupported. Selected heading, altitude, speed and VS controls use the existing
+AP and autothrottle paths. LOC has its own localizer-only action.
 
 The screen faces and UVs are measured from the installed mesh, but dynamic
-screen graphics are OpenHorizon canvas drawings rather than X-Plane's running
-instrument pixels. They use the donor layout and integrated simulator state;
-do not claim pixel-identical instruments. AP2 and unsupported managed modes
-must remain visibly unmodeled.
+screen graphics are still OpenHorizon canvas drawings rather than X-Plane's
+running instrument pixels. Native background elements and live overlays improve
+the donor layout fidelity, but do not establish pixel identity. AP2 and
+unsupported managed modes must remain visibly unmodeled.
 
 The FCU windows now use the installed A330's `cockpit_3d/generic/7segment/Autopilot`
 digit/sign/dash/label atlases, with ACF positions and per-digit rows. The simulator
