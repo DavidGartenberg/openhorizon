@@ -143,6 +143,29 @@ OBJ8 authored `NORMAL_DECAL`, `NORMAL_DECAL_KEYED`, and
 `NORMAL_DECAL_PARAMS` forms are supported with bounded repeat sampling.
 Projected `NORMAL_DECAL_PARAMS_PROJ` UVs remain unsupported and warn explicitly.
 
+## The whole install, as flyable types (2026-11-26)
+
+Every fixed-wing airplane in `Aircraft/Laminar Research` is its own type here, drawn with its installed exterior (exact,
+scale 1) and flown from its installed cockpit where it is a light airplane, the Vision Jet or a fighter:
+
+| X-Plane | Type | Cockpit |
+|---|---|---|
+| Boeing 737-800, Airbus A330-300, MD-82, Citation X | `737`, `A333`, `MD82`, `C750` | transport decks |
+| King Air C90B, Baron 58, Cirrus SR22, Cessna 172 SP, PA-18, ASK 21 | `BE9L`, `BE58`, `SR22`, `172`, `PA18`, `AS21` | own |
+| Cirrus Vision SF50, Lancair Evolution, Van's RV-10, Stinson L-5, Aerolite 103, BETA Alia-250, F-4 Phantom II, F-14D Tomcat | `SF50`, `EVOT`, `RV10`, `L5`, `ARLT`, `ALIA`, `F4`, `F14` | own |
+
+The Robinson R22 and Sikorsky S-76 are helicopters; there is no rotorcraft flight model, so they have no type.
+
+The new eight came from `scripts/xplane/import-aircraft.ts`, which reads each `.acf` and its objects: exterior = objects not
+drawn in the cockpit view and drawn outside (pilot and crew figures left out), interior = drawn in the cockpit view, glass
+last; placement from `_cgY`/`_cgZ`; control travel from `_flap1_dn`, `_ailn1_up/dn`, `_elev1_up/dn`, `_rudd1_lf/rt`,
+`_sbrk*`, `_spoi*`; aileron sides by X-Plane's left/right pairing (even = left). `tests/render/native-surfaces.test.ts`
+checks every surface of every installed model moves the right way (it caught the Alia's and F-4's swapped ailerons, and one
+of each of the F-14's and Alia's twin rudders authored with the opposite hinge sense: `rudderSigns`). Their flight models
+(`src/sim/aircraft/roster-xplane.ts`) are B2 rows from X-Plane's own masses, fuel, stall and Vne and published geometry and
+power; the Alia flies as a conventional airplane on its pusher (battery-electric, nothing burns, lift rotors inert), and the
+fighters have dry thrust only (no afterburner, no supersonic flight, the F-14's wings drawn forward).
+
 ## Adding things
 
 - **A dataref**: add the name to `makeXpDatarefReader` (live) or `XP_B738_RESTING` (a recorded stand-in) with a test

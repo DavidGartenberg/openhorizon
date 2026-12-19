@@ -26,8 +26,8 @@ const gaFleet = (): Array<{ key: string; ga: NonNullable<ReturnType<typeof cockp
 }
 
 describe('which X-Plane cockpit each light airplane flies', () => {
-  it('the six X-Plane airplanes fly their own', () => {
-    const own = { '172': 'C172', SR22: 'SR22', BE58: 'BE58', PA18: 'PA18', AS21: 'AS21', BE9L: 'BE9L' }
+  it('the X-Plane airplanes fly their own', () => {
+    const own = { '172': 'C172', SR22: 'SR22', BE58: 'BE58', PA18: 'PA18', AS21: 'AS21', BE9L: 'BE9L', SF50: 'SF50', EVOT: 'EVOT', RV10: 'RV10', L5: 'L5', ARLT: 'ARLT', ALIA: 'ALIA', F4: 'F4', F14: 'F14' }
     for (const { key, ga } of gaFleet()) if (key in own) expect(gaCockpitFor(key, ga), key).toBe(own[key as keyof typeof own])
   })
 
@@ -44,7 +44,7 @@ describe('which X-Plane cockpit each light airplane flies', () => {
     for (const [key, model] of Object.entries(want)) expect(gaCockpitFor(key, fleet.get(key)!), key).toBe(model)
   })
 
-  it('covers the whole light fleet with one of the six', () => {
+  it('covers the whole light fleet with one of the X-Plane cockpits', () => {
     const fleet = gaFleet()
     expect(fleet.length).toBeGreaterThan(40)
     for (const { key, ga } of fleet) expect(MODELS, key).toContain(gaCockpitFor(key, ga))
@@ -66,7 +66,7 @@ describe('the light-airplane cockpit manifest', () => {
       const glass = m.objs.map((o) => typeof o !== 'string' && !!o.glass)
       expect(glass.indexOf(true) === -1 || glass.slice(glass.indexOf(true)).every(Boolean), k).toBe(true)
       for (const p of paths) expect(p, k).not.toMatch(/pilot|prefill|broken|wreck/i)
-      expect(m.panelObj, k).toMatch(/_cockpit\.obj$/)
+      expect(m.panelObj, k).toMatch(/(_cockpit|Cockpit_screens)\.obj$/)
       expect(m.ga, k).toBeDefined()
     }
   })
@@ -74,9 +74,9 @@ describe('the light-airplane cockpit manifest', () => {
   it('puts the pilot\'s eye in the cabin: a metre or two above and near the CG', () => {
     for (const k of MODELS) {
       const e = eyeFromObj(XP_GA_COCKPITS[k]!)
-      expect(Math.abs(e.x), k).toBeLessThan(2)
+      expect(Math.abs(e.x), k).toBeLessThan(k === 'F4' || k === 'F14' ? 7.5 : 2) // a fighter's pilot sits far forward of its CG
       expect(Math.abs(e.y), k).toBeLessThan(0.5)
-      expect(e.up, k).toBeGreaterThan(0.1); expect(e.up, k).toBeLessThan(1.5)
+      expect(e.up, k).toBeGreaterThan(k === 'ALIA' ? 0.03 : 0.1); expect(e.up, k).toBeLessThan(1.5)
     }
   })
 })

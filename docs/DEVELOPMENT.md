@@ -78,11 +78,13 @@ under `tests/render/` may inspect real geometry without exercising a GPU; some
 read installed X-Plane assets and skip when those assets are absent. Report skips
 and dependency availability when moving to another machine.
 
-Vitest caps concurrency at four workers in `vite.config.ts`; the full fleet
-geometry suite passed with this setting after unrestricted workers starved two
-heavy tests until their 60-second timeouts. Run build and full tests sequentially.
-The cloud-shadow and mesh suites consume significant CPU. An unhandled worker
-error makes the run fail even if its case summary lists passing tests.
+Vitest caps concurrency at two workers and allows 120 seconds per test in
+`vite.config.ts`. Four workers caused fleet geometry timeouts; at two workers a
+30-second default still timed out one geometry test. The full suite passed with
+the two-worker/120-second settings. Several cases synchronously build installed
+aircraft geometry or sample cloud shadows, so timers cannot interrupt a busy
+case promptly. Run build and full tests sequentially. An unhandled worker error
+makes the run fail even if its case summary lists passing tests.
 
 GitHub CI uses Node 24 and a clean lockfile install on Ubuntu. It runs type-check,
 full tests, validation and a production Vite build. Verify the PR's exact head SHA

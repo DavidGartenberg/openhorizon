@@ -1,13 +1,17 @@
 # Current state and session handoff
 
-Audited **2026-11-25** on branch `msfs-hud-graphics-autopilot`, at the tested
-follow-up head `610e5b3498160c70830378ae0aba84893ef7d696`. The published
+Audited **2026-12-18** in a detached follow-up checkout based on PR #9 remote
+head `09b3a6de4428588132a2f73c2ca6decf6234f715`. Local commits include the
+worker-cap change (`2ef898e`) and reviewed AP altitude-capture fix
+(`716a082`, `c2fb26f`); current uncommitted integration and runner changes are
+recorded below. Push target: `msfs-hud-graphics-autopilot`. The published
 baseline `a3d3879d16be7cad2a463071a0c034f698a532a7` includes the aircraft,
 material and onboarding documentation work and all 20 earlier Claude commits
 after `7ac72cf`. Its complete GitHub CI gate passed. The follow-up head also
 passed the full GitHub CI gate. This snapshot records the FCU glyph and Boeing
 spoiler/material corrections; use `git log -1` and `git status --short` to
-identify any later edits.
+identify any later edits. The current worktree includes the imported installed
+X-Plane fixed-wing types documented below and in [xplane-integration](xplane-integration.md).
 Read [START-HERE](START-HERE.md), [ARCHITECTURE](ARCHITECTURE.md), and
 [DEVELOPMENT](DEVELOPMENT.md) before changing code. Inspect `git status --short`
 first. Preserve the two untracked DG800 tests; they contain separate user WIP.
@@ -105,16 +109,26 @@ Commands used the repo Node toolchain (`~/.local/node/bin` on PATH).
 | PR #6 `npm run build` | PASS | TypeScript and Vite production build; existing large-chunk warning |
 | PR #6 `npm run validate` | PASS | 6 files, 547 passed and 4 skipped |
 | PR #6 `npm audit` | PASS | Zero advisories after compatible updates; commit `ab9489fc414b48cd7199f1ad6c0f22368217ea57` |
-| Clean feature branch `npm test` | PASS | Vitest 4.1.12, four-worker default; 192 files, 2,542 passed and 4 skipped in 96.59 seconds |
-| Clean feature branch `npm run build` | PASS | TypeScript and Vite; 206 modules, 994.73 kB app chunk exceeds the existing 850 kB warning threshold |
-| Clean feature branch `npm run validate` | PASS | 6 files, 547 passed and 4 skipped |
-| Clean feature branch `npm audit` | PASS | Zero advisories after `npm ci` |
+| Four-worker `npm test` reproduction on this machine | FAIL | 190 files passed; 2,540 passed, 4 skipped; two CPU-heavy fleet geometry tests exceeded their 60-second limits after 334.65 seconds |
+| Focused timeout reproduction with one worker | PASS | The two timed-out cases passed serially; 25 unrelated cases skipped; 46.36 seconds |
+| Two-worker `npm test` with 30-second default after AP integration | FAIL | 192 files passed; 2,550 passed, 4 skipped; one synchronous fleet-geometry case exceeded 30 seconds |
+| Focused AP/panel/autothrottle/closed-loop tests | PASS | 4 files, 88 passed after correcting the FLC autothrottle mode mismatch |
+| Final `npm test` with two workers and 120-second default | PASS | 193 files, 2,551 passed, 4 skipped in 39.73 seconds |
+| `npm run build` | PASS | TypeScript and Vite; 206 modules, 995.46 kB app chunk exceeds the existing 850 kB warning threshold |
+| `npm run validate` | PASS | 6 files, 547 passed and 4 skipped |
+| `npm audit --audit-level=low` | PASS | Zero vulnerabilities |
+| Combined tree after X-Plane fleet import: `npm test` | PASS | 194 files, 2,627 passed, 4 skipped; 123.96 seconds |
+| Combined tree after X-Plane fleet import: `npm run validate` | PASS | 6 files, 589 passed, 4 skipped |
+| Combined tree after X-Plane fleet import: `npm run build` | PASS | TypeScript and Vite; 207 modules, 1,014.65 kB app chunk exceeds the existing 850 kB warning threshold |
+| Combined tree `npm audit --audit-level=low` | NOT VERIFIED | Registry endpoint unavailable (`ENOTFOUND registry.npmjs.org`); package manifests and lockfile were unchanged |
 
 Keep the untracked DG800 files in the original user checkout preserved and out
 of commits. They still have five known failing assertions and cause local
 typecheck errors. They are not present in this clean branch; the committed
-suite and production build pass. A four-worker default prevents the two
-fleet-heavy geometry suites from starving one another.
+suite and production build pass. The tested Vitest default is two workers with a
+120-second per-test timeout; four workers caused contention, while two workers
+with a 30-second timeout still missed one synchronous geometry test. Do not fold
+the separate DG800 WIP into this branch.
 
 ## Live GitHub state
 
@@ -122,14 +136,14 @@ Queried with `gh pr list` on 2026-11-25:
 
 | PR | Remote head | State/checks | Required next step |
 |---|---|---|---|
-| #9, simulator work | Source head `610e5b3`; docs-only CI follow-up `5cb8085` | CLEAN; CI verify passed with install, type-check, full tests, validation and production build | Continue the documented full-screen and fleet-wide texture work; do not merge without reviewing PR #8 dependency |
-| #8, shell UI | `dd97d411e12a29ad867b65f5a9da3a39f4288d66` | CLEAN; no checks | Confirm it remains an ancestor/subset of #9; no merge requested |
-| #6, Vitest 4 update | `ab9489fc414b48cd7199f1ad6c0f22368217ea57` | MERGEABLE; no checks configured on its `main` base | Isolated full gates and zero-vulnerability audit passed before push; review before merge |
+| #9, simulator work | `09b3a6de4428588132a2f73c2ca6decf6234f715` | CLEAN and MERGEABLE; `verify` passed on this exact head; no blocking review | Push the reviewed AP/autothrottle and runner follow-up, then verify CI on its new head; visual acceptance remains incomplete |
+| #8, shell UI | `dd97d411e12a29ad867b65f5a9da3a39f4288d66` | CLEAN and MERGEABLE; no checks configured | Its head is an ancestor of #9; no merge requested |
+| #6, Vitest 4 update | `ab9489fc414b48cd7199f1ad6c0f22368217ea57` | CLEAN and MERGEABLE; no checks configured on its base | Isolated full gates and zero-vulnerability audit passed; no merge requested |
 
-The follow-up's successful CI run is
-[here](https://github.com/DavidGartenberg/openhorizon/actions/runs/45652722425/job/139341195721).
+The exact-head follow-up CI run is
+[here](https://github.com/DavidGartenberg/openhorizon/actions/runs/45654148456/job/139346195177).
 The earlier baseline run is [here](https://github.com/DavidGartenberg/openhorizon/actions/runs/45518536711/job/138884185757).
-PRs #6 and #8 also had no blocking reviews and were MERGEABLE in this audit.
+All three open PRs had no blocking review decision and were MERGEABLE in this audit.
 PR #6 has no hosted checks on its `main` base. GitHub reports ten open
 Dependabot alerts on default `main`; the updated PR #6 lockfile audits clean,
 but the default-branch alerts remain until that PR is reviewed and merged. Do
@@ -141,8 +155,8 @@ installed X-Plane asset bytes or derived artwork; they stream locally through
 
 - The original Airbus, Boeing artwork, materials, OBJ8 decals, AP LOC conversion
   and onboarding documentation were published in `a3d3879`. This follow-up adds
-  native FCU glyphs, corrects Boeing spoiler/old-shader paint, and bounds Vitest
-  workers after reproducing contention timeouts. Review `git diff` and
+  native FCU glyphs, corrects Boeing spoiler/old-shader paint, stabilizes the
+  vertical-mode handoff and bounds Vitest workers/timeouts. Review `git diff` and
   `git status --short` before staging further changes.
   Do not stage `tests/dg800-*.test.ts`.
 - The goal's fleet-wide texture requirement is incomplete. Non-A333 Airbus
@@ -156,10 +170,17 @@ installed X-Plane asset bytes or derived artwork; they stream locally through
 - The X-Plane install is read-only. `XPLANE_DIR` points to
   `/Users/davidgartenberg/X-Plane 12/Aircraft/Laminar Research` by default;
   `/xp/` streams original assets at runtime.
-- Before claiming completion, reconcile every local change, update the docs
-  with fresh test/browser evidence, publish the reviewed branch, verify the new
-  CI SHA, and audit all open PRs. The current evidence does not prove the full
-  objective complete.
+- The installed X-Plane fixed-wing import adds eight distinct aircraft types
+  and an MD-82 type; see [xplane-integration](xplane-integration.md). Full
+  browser inspection of each cockpit has not been completed. The Alia battery
+  and lift rotors, fighter afterburner and F-14 wing sweep, and helicopters are
+  outside the current flight model.
+- Before claiming completion, reconcile every local change, finish browser
+  inspection and remaining visual acceptance, publish the reviewed branch,
+  verify the new CI SHA, and audit all open PRs. Airbus main screens remain
+  canvas recreations rather than pixel-identical X-Plane displays; whole-world
+  material/performance acceptance is also open. The current evidence does not
+  prove the full objective complete.
 - The isolated QA server was restarted on `127.0.0.1:5188` with HMR disabled.
   Verify its live process and HTTP response before relying on it in a new
   session. The user's `localhost:5173` flight must not be reloaded during work.

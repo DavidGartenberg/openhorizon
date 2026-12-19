@@ -26,7 +26,15 @@
  * Gliders and unpowered airframes get 'none'.
  */
 
+import type { UnderlyingVerticalMode, VerticalMode } from './autopilot'
+
 export type AtMode = 'OFF' | 'ARM' | 'MCP SPD' | 'N1' | 'RETARD'
+
+/** Preserve FLC's climb/descent thrust schedule while the AP wraps it in
+ *  ALTS; after capture the panel feedback selects ALT and A/T returns to speed hold. */
+export function autothrottleModeForAp(verticalMode: VerticalMode, underlying: UnderlyingVerticalMode): VerticalMode | UnderlyingVerticalMode {
+  return verticalMode === 'ALTS' && underlying === 'FLC' ? 'FLC' : verticalMode
+}
 
 /** Servo/loop tuning for one powerplant class. */
 export interface AtGains {

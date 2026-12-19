@@ -66,6 +66,11 @@ family('F2TH FA7X', 2.65, { mount: 'tail', stabilizerHeight: .48, sweep: 32, eng
 family('GLF4 GLF5 GLF6', 2.49, { mount: 'tail', tTail: true, sweep: 30, engineRadius: .75, engineLength: 3.5, finHeight: 4.1, winglet: 'blended' })
 family('GLF6', 2.8, { mount: 'tail', tTail: true, sweep: 36, engineRadius: .81, engineLength: 3.6, finHeight: 4.2, winglet: 'blended' })
 family('GL5T GLEX', 2.69, { mount: 'tail', tTail: true, sweep: 35, engineRadius: .78, engineLength: 3.5, finHeight: 4.2, winglet: 'blended' })
+// X-Plane install types (2026-11-26): only the fallback drawn before or without the installed model, so the family
+// shapes are rough — the Vision Jet's single engine on the aft fuselage, the fighters' engines in the aft fuselage sides.
+family('SF50', 1.65, { mount: 'tail', sweep: 2, engineRadius: .36, engineLength: 1.7, finHeight: 1.9 })
+family('F4', 2.2, { mount: 'tail', sweep: 45, engineRadius: .55, engineLength: 4.2, finHeight: 3.6 })
+family('F14', 2.4, { mount: 'tail', sweep: 20, engineRadius: .62, engineLength: 4.6, finHeight: 3.1 })
 export const JET_PROFILES: Readonly<Record<string, JetProfile>> = profiles
 export function jetProfileFor(designator: string): JetProfile {
   const p = profiles[designator]

@@ -75,7 +75,8 @@ export function localDatarefReader(state: SurfaceState, angle: number, rpm: numb
       }
       if (/\/rudder[12]_deg\[/.test(ref)) {
         const yaw = signed(state.yaw)
-        return yaw * (ref.includes('rudder2') ? calibration.rudder2 ?? 0 : calibration.rudder[yaw < 0 ? 0 : 1])
+        const sign = calibration.rudderSigns?.[Number(ref.match(/\[(\d+)\]/)?.[1] ?? -1)] ?? 1
+        return yaw * (ref.includes('rudder2') ? calibration.rudder2 ?? 0 : calibration.rudder[yaw < 0 ? 0 : 1]) * sign
       }
       if (ref === 'sim/flightmodel2/controls/stabilizer_deflection_degrees' && calibration.stabilizer) {
         const angle = state.trimRad ?? state.stabilizerRad

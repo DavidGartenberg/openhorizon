@@ -29,7 +29,7 @@ import { spoilerFamilyFor } from '../spoilers'
 
 export type RosterPowerplant =
   | { kind: 'piston'; ratedPowerW: number; count: number; propDiameterM: number; redlineRpm: number; governed?: boolean }
-  | { kind: 'turboprop'; ratedPowerW: number; count: number; propDiameterM: number; redlineRpm: number; thermoMargin?: number }
+  | { kind: 'turboprop'; ratedPowerW: number; count: number; propDiameterM: number; redlineRpm: number; thermoMargin?: number; /** Battery-electric motor: burns no fuel. */ electric?: boolean }
   | { kind: 'jet'; staticThrustN: number; count: number }
   | { kind: 'none' }
 
@@ -151,6 +151,7 @@ const REAR_ENGINES = /^(CRJ|CL3|CL6|E13|E14|E35|E45|DC9|MD8|MD9|B712|B72|F28|F70
  *  span (737-800 4.9 m, A330 9.4 m), four-engine types the mean of inner and outer ~25 % (747, A380), rear-mounted ~6 %.
  *  Approximations from published planforms, not per-type data. */
 export function engineArmM(designator: string, spanM: number, engines: number): number {
+  if (engines <= 1) return 0 // one engine on the centreline: no differential thrust
   if (REAR_ENGINES.test(designator)) return 0.06 * spanM
   return (engines >= 4 ? 0.25 : 0.145) * spanM
 }
@@ -319,7 +320,7 @@ export function deriveParams(spec: RosterSpec, opts: DeriveOptions): AircraftPar
     rotInertiaKgM2: glider || jet ? 1 : Math.max(1.6 * (totalPowerW / C172S.ratedPowerW), 0.6),
     bsfcKgPerWs: pp.kind === 'turboprop' ? 9.3e-8 : 7.27e-8, // TP ~0.55 lb/shp/hr
     ...propTables,
-    ...(pp.kind === 'turboprop' ? { thermoMargin: pp.thermoMargin ?? 2.1 } : {}),
+    ...(pp.kind === 'turboprop' ? { thermoMargin: pp.thermoMargin ?? 2.1, ...(pp.electric ? { electric: true } : {}) } : {}),
     ...(governed ? { propGoverned: true as const, ...(spec.propThrustScale ? { propEtaScale: spec.propThrustScale } : {}) } : {}),
     carburetor: false,
     propwashTailFactor: glider || jet ? 0 : multiEngineProp ? 0.35 : 0.7,
