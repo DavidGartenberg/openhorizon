@@ -18,12 +18,12 @@ warnings/errors. No X-Plane screenshot comparison was made. Source commit
 `27935ec` and its handoff are pushed to PR #9. The source head passed all CI
 stages in run
 [50464030397](https://github.com/DavidGartenberg/openhorizon/actions/runs/50464030397).
-The current PR head `c73168c19c9abfb34f65b83ad71ffa24e8334a3b` also passed its
-documentation-head CI in run
-[50467055637](https://github.com/DavidGartenberg/openhorizon/actions/runs/50467055637).
-PR #9 is OPEN/MERGEABLE. The refreshed audit found PRs #6, #8, #9 and #10
-OPEN/MERGEABLE; no PR was merged. The user's 5173 flight was not opened or
-reloaded.
+The workflow now uses Node 24-compatible checkout/setup actions. PR head
+`945741d4e03a3b6154c9a3f4d0218a48c0448ea0` passed all CI stages in run
+[50479619249](https://github.com/DavidGartenberg/openhorizon/actions/runs/50479619249),
+with no Node 20 deprecation annotation. PR #9 is OPEN/MERGEABLE. The refreshed
+audit found PRs #6, #8, #9 and #10 OPEN/MERGEABLE; no PR was merged. The user's
+5173 flight was not opened or reloaded.
 
 ## Latest follow-up (2026-12-18)
 
@@ -208,15 +208,15 @@ Queried with `gh pr list` on 2026-12-19 after the Airbus ND push:
 
 | PR | Remote head | State/checks | Required next step |
 |---|---|---|---|
-| #9, simulator work | `c73168c19c9abfb34f65b83ad71ffa24e8334a3b` | MERGEABLE; exact-head `verify` passed; no blocking review | Airbus screen fidelity, full-fleet visual and material acceptance remain incomplete |
+| #9, simulator work | `945741d4e03a3b6154c9a3f4d0218a48c0448ea0` | MERGEABLE; exact-head `verify` passed; no blocking review | Airbus screen fidelity, full-fleet visual and material acceptance remain incomplete |
 | #8, shell UI | `dd97d411e12a29ad867b65f5a9da3a39f4288d66` | CLEAN and MERGEABLE; no checks configured | Its head is an ancestor of #9; no merge requested |
 | #6, Vitest 4 update | `ab9489fc414b48cd7199f1ad6c0f22368217ea57` | CLEAN and MERGEABLE; no checks configured on its base | Isolated full gates and zero-vulnerability audit passed; no merge requested |
 | #10, shader/physics work | `e83178c927faa649fb35f96dba9e721ca45b109c` | MERGEABLE; no blocking review decision | No checks configured; no merge requested |
 
 The exact-head CI run for the Airbus ND follow-up is
 [here](https://github.com/DavidGartenberg/openhorizon/actions/runs/50464030397).
-The final documentation-head CI run is
-[here](https://github.com/DavidGartenberg/openhorizon/actions/runs/50467055637).
+The final Node 24-compatible workflow run is
+[here](https://github.com/DavidGartenberg/openhorizon/actions/runs/50479619249).
 The exact-head CI run for the Airbus PFD follow-up is
 [here](https://github.com/DavidGartenberg/openhorizon/actions/runs/50445886347).
 The exact-head CI run for the ECAM code change is
