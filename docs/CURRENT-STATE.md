@@ -10,8 +10,14 @@ asserts both engine digit sequences. `npm test` passed (195 files, 2,642
 passed, 4 skipped), `npm run validate` passed (589 passed, 4 skipped), and
 `npm run build` passed (208 modules; existing 850 kB chunk warning; output
 1,016.82 kB). Focused Airbus ECAM and Boeing artwork tests passed (14 tests).
-The code commit is not yet confirmed on GitHub; a live GitHub API check failed
-to connect. The exact-head hosted CI and open-PR audit still need refreshing.
+The code and handoff commits were pushed to `msfs-hud-graphics-autopilot`.
+GitHub reports PR #9 exact head `f681c852d292e820e9e37f6c060a4c679c99676e`
+MERGEABLE and its hosted `verify` job passed all stages in run
+[50444147363](https://github.com/DavidGartenberg/openhorizon/actions/runs/50444147363).
+The open-PR audit found #6, #8, #9 and #10 all MERGEABLE with no blocking
+review decision; #6, #8 and #10 have no configured checks. PRs #6 and #8 have
+no new source changes in this follow-up. GitHub reports ten Dependabot alerts
+on default `main` (4 critical, 2 high, 4 moderate); PR #6 remains open.
 
 Audited **2026-12-18** in a detached follow-up checkout based on PR #9 remote
 head `09b3a6de4428588132a2f73c2ca6decf6234f715`. Local commits include the
@@ -152,16 +158,16 @@ the separate DG800 WIP into this branch.
 
 ## Live GitHub state
 
-Last successful full query was `gh pr list` on 2026-12-18. A refresh on
-2026-12-18 failed to connect to `api.github.com`; the latest local ECAM commit
-and its hosted checks are not yet verified upstream.
+Queried with `gh pr list` on 2026-12-18 after the push:
 
 | PR | Remote head | State/checks | Required next step |
 |---|---|---|---|
-| #9, simulator work | `ca1a7d4f671de69ce95c946b613b094aa0d410f1` | CLEAN and MERGEABLE; exact-head `verify` passed; no blocking review | Airbus screen fidelity, full-fleet visual and material acceptance remain incomplete |
+| #9, simulator work | `f681c852d292e820e9e37f6c060a4c679c99676e` | MERGEABLE; exact-head `verify` passed; no blocking review | Airbus screen fidelity, full-fleet visual and material acceptance remain incomplete |
 | #8, shell UI | `dd97d411e12a29ad867b65f5a9da3a39f4288d66` | CLEAN and MERGEABLE; no checks configured | Its head is an ancestor of #9; no merge requested |
 | #6, Vitest 4 update | `ab9489fc414b48cd7199f1ad6c0f22368217ea57` | CLEAN and MERGEABLE; no checks configured on its base | Isolated full gates and zero-vulnerability audit passed; no merge requested |
 
+The exact-head CI run for the ECAM follow-up is
+[here](https://github.com/DavidGartenberg/openhorizon/actions/runs/50444147363).
 The exact-head CI run for the fleet import is
 [here](https://github.com/DavidGartenberg/openhorizon/actions/runs/50440857966/job/155636518516).
 The previous follow-up CI run is
