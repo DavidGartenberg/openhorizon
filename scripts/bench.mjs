@@ -16,6 +16,7 @@
  *   npm run bench -- --cats terrain,terrain:z11,shadows   # attribute only these
  *   npm run bench -- --ab nocull               # same-scene A/B: coverage culling off
  *   npm run bench -- --ab nolod                # same-scene A/B: terrain mesh LOD off
+ *   npm run bench -- --ab skyfirst             # same-scene A/B: old order, sky and sea before the land
  */
 import { createRequire } from 'node:module'
 import net from 'node:net'

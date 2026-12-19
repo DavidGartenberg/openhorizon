@@ -4047,6 +4047,13 @@ Object.assign(window as unknown as Record<string, unknown>, {
       orders.push([top, top.renderOrder])
       top.renderOrder = 20 - Number(String(top.userData.terrainKey).split('/')[0])
     }
+    // 'skyfirst' restores the old opaque order: sky dome first, then the sea
+    // (renderOrder 0) under the terrain rings, instead of land → sea → sky.
+    if (hide.includes('skyfirst')) {
+      orders.push([sky.dome, sky.dome.renderOrder], [ocean.mesh, ocean.mesh.renderOrder])
+      sky.dome.renderOrder = -10
+      ocean.mesh.renderOrder = 0
+    }
     const gl = renderer.getContext()
     const px = new Uint8Array(4)
     const hidden: THREE.Object3D[] = []

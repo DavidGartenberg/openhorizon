@@ -2,11 +2,18 @@ import * as THREE from 'three'
 import { seaState } from '../sim/weather/sea-state'
 import { SKY_LOOKUP } from './atmosphere-shader'
 
+/** Opaque draw order of the sea: after the terrain rings (renderOrder = zoom,
+ *  at most 20) and airport ground paint (20-22), so land already in the depth
+ *  buffer rejects the 800 km sea plane before its shader runs; before the sky
+ *  dome (SKY_DRAW_ORDER). */
+export const SEA_DRAW_ORDER = 40
+
 /** Wind-driven deep-water wave spectrum with filtered normals, dielectric
  * Fresnel and the same HDR atmosphere used by the sky and aircraft reflections.
  * Sea remains a flat visual surface: no bathymetry or water-landing dynamics. */
 export class Ocean {
   private readonly material: THREE.ShaderMaterial
+  readonly mesh: THREE.Mesh
 
   constructor(scene: THREE.Scene, sky: THREE.Texture) {
     this.material = new THREE.ShaderMaterial({
@@ -107,8 +114,13 @@ export class Ocean {
         }
       `,
     })
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(800_000, 800_000), this.material)
+    const mesh = this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(800_000, 800_000), this.material)
     mesh.rotation.x = -Math.PI/2
+    mesh.renderOrder = SEA_DRAW_ORDER
+    // Strict depth test: drawn after the land now, the sea must still lose
+    // exact ties with terrain at sea level (beaches, flat coast), as it did
+    // when it was drawn first.
+    this.material.depthFunc = THREE.LessDepth
     scene.add(mesh)
   }
 

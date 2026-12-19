@@ -3,6 +3,9 @@ import { sunPosition, sunDirectionENU } from '../math/solar'
 import { equatorialMatrix, moonDirection } from '../math/lunar'
 import { SKY_INTEGRATION, SKY_LOOKUP } from './atmosphere-shader'
 
+/** Opaque draw order of the sky dome: last of all opaque objects. */
+export const SKY_DRAW_ORDER = 1000
+
 const VERT = /* glsl */ `
   varying vec3 vDir;
   void main() {
@@ -204,7 +207,7 @@ export class SkyDome {
   private readonly lookupScene = new THREE.Scene()
   private readonly lookupCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)
   private readonly material: THREE.ShaderMaterial
-  private readonly dome: THREE.Mesh
+  readonly dome: THREE.Mesh
   private readonly envScene = new THREE.Scene()
   private pmrem: THREE.PMREMGenerator | null = null
   private envRT: THREE.WebGLRenderTarget | null = null
@@ -257,7 +260,13 @@ export class SkyDome {
     this.dome = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), this.material)
     this.dome.scale.setScalar(900_000)
     this.dome.frustumCulled = false
-    this.dome.renderOrder = -10
+    // Drawn after every other opaque object, so the depth test rejects the
+    // sky behind terrain, sea and scenery before it is shaded. Drawn first,
+    // the whole atmosphere shader (stars, Moon, rainbow, halo, aurora) ran on
+    // every pixel and the ground then painted over much of it. The dome
+    // (900 km, centred on the camera) lies beyond all opaque geometry and
+    // writes no depth; transparent objects are a separate list drawn after it.
+    this.dome.renderOrder = SKY_DRAW_ORDER
     scene.add(this.dome, this.sunLight, this.hemiLight, this.sunLight.target)
     const envDome = new THREE.Mesh(new THREE.SphereGeometry(1000, 32, 16), this.material)
     const ground = new THREE.Mesh(new THREE.CircleGeometry(990, 32),
