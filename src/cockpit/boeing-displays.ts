@@ -5,7 +5,8 @@
  * Colour conventions follow Boeing: white = current/scale, magenta =
  * selected/command, green = engaged/active modes, cyan = armed / non-active
  * route, amber = caution, red = limit. Every value shown comes from the sim
- * (inputs below); anything not modeled is omitted, never invented.
+ * (inputs below); anything not modeled is omitted, never invented — except the
+ * recorded MODELED readouts (EGT, and the lower display's N2 / oil / vibration).
  */
 
 export interface BoeingPfdInput {
@@ -40,7 +41,7 @@ export interface BoeingPfdInput {
   /** ILS raw data in dots (±2.5 = full scale), absent when not tuned/received. */
   loc?: number
   gs?: number
-  fma: { at: string; roll: string; rollArmed: string; pitch: string; pitchArmed: string; ap: string }
+  fma: { at: string; roll: string; rollArmed: string; pitch: string; pitchArmed: string; ap: string; /** Autoland status line (LAND ARM / LAND), '' when none. */ land?: string }
 }
 
 const C = {
@@ -76,7 +77,7 @@ export function vsiFraction(vsFpm: number): number {
 }
 
 /** Map autopilot/autothrottle state to 737NG FMA annunciations. Pure. */
-export function boeingFma(s: { master: boolean; fdOn: boolean; lateral: string; lateralArmed: boolean; vertical: string; verticalArmed: boolean; speedMode: boolean; atMode?: string; onGround: boolean }): BoeingPfdInput['fma'] {
+export function boeingFma(s: { master: boolean; fdOn: boolean; lateral: string; lateralArmed: boolean; vertical: string; verticalArmed: boolean; speedMode: boolean; atMode?: string; onGround: boolean; autoland?: string }): BoeingPfdInput['fma'] {
   const rollMap: Record<string, string> = { HDG: 'HDG SEL', NAV: 'VOR/LOC', GPS: 'LNAV', LNAV: 'LNAV', APR: 'VOR/LOC', ROL: '' }
   const pitchMap: Record<string, string> = { ALT: 'ALT HOLD', ALTS: 'ALT ACQ', VS: 'V/S', GS: 'G/S', IAS: 'MCP SPD', FLC: 'MCP SPD', PIT: '' }
   const engaged = s.master || s.fdOn
@@ -84,10 +85,14 @@ export function boeingFma(s: { master: boolean; fdOn: boolean; lateral: string; 
   const rollArmed = engaged && s.lateralArmed ? rollMap[s.lateral] ?? s.lateral : s.lateral === 'APR' && s.lateralArmed ? 'VOR/LOC' : ''
   const pitch = engaged && !s.verticalArmed ? pitchMap[s.vertical] ?? s.vertical : ''
   const pitchArmed = engaged && s.verticalArmed ? (s.vertical === 'GS' ? 'G/S' : pitchMap[s.vertical] ?? '') : ''
+  // Autoland: ROLLOUT in the roll box once on the runway. The flare itself is
+  // not annunciated on screen (the pitch box just keeps showing G/S).
+  const phase = s.master ? s.autoland : undefined
   return {
-    at: s.atMode && s.atMode !== 'OFF' ? s.atMode : s.speedMode ? 'MCP SPD' : '',
-    roll, rollArmed, pitch, pitchArmed,
+    at: phase === 'FLARE' || phase === 'ROLLOUT' ? 'RETARD' : s.atMode && s.atMode !== 'OFF' ? s.atMode : s.speedMode ? 'MCP SPD' : '',
+    roll: phase === 'ROLLOUT' ? 'ROLLOUT' : roll, rollArmed, pitch: phase === 'FLARE' ? 'G/S' : phase === 'ROLLOUT' ? '' : pitch, pitchArmed,
     ap: s.master ? 'CMD' : s.fdOn ? 'FD' : '',
+    land: phase === 'ARMED' ? 'LAND ARM' : phase === 'LAND' || phase === 'FLARE' || phase === 'ROLLOUT' ? 'LAND' : '',
   }
 }
 
@@ -109,6 +114,7 @@ export function drawBoeingPfd(c: Ctx, S: number, d: BoeingPfdInput): void {
   box(d.fma.roll, 265); box(d.fma.rollArmed, 265, true)
   box(d.fma.pitch, 415); box(d.fma.pitchArmed, 415, true)
   if (d.fma.ap) txt(c, d.fma.ap, cx, 104 * k, 30 * k, C.green)
+  if (d.fma.land) txt(c, d.fma.land, cx, 132 * k, 24 * k, d.fma.land === 'LAND ARM' ? C.white : C.green)
 
   // ---------- Attitude ----------
   const aw = 300 * k, ah = 330 * k
@@ -348,11 +354,27 @@ export interface BoeingNdInput {
   glideRingNm?: number
 }
 
-export function drawBoeingNd(c: Ctx, S: number, d: BoeingNdInput): void {
+export interface AirbusNdArt {
+  rose?: CanvasImageSource & { naturalWidth: number; naturalHeight: number }
+  range?: CanvasImageSource & { naturalWidth: number; naturalHeight: number }
+  heading?: CanvasImageSource & { naturalWidth: number; naturalHeight: number }
+}
+
+export function drawBoeingNd(c: Ctx, S: number, d: BoeingNdInput, style: 'boeing' | 'airbus' = 'boeing', art?: AirbusNdArt): void {
+  const activeRoute = style === 'airbus' ? C.green : C.magenta
+  const selectedHeading = style === 'airbus' ? C.cyan : C.magenta
   const k = S / 768
+  const nativeArt = style === 'airbus' && !!art?.rose && !!art.range && !!art.heading
   c.fillStyle = C.black
   c.fillRect(0, 0, S, S)
-  const ox = 384 * k, oy = 650 * k, R = 560 * k
+  const ox = nativeArt ? 251 : 384 * k, oy = nativeArt ? 411 : 650 * k, R = nativeArt ? 249 : 560 * k
+  if (nativeArt) {
+    c.save()
+    c.beginPath(); c.rect(2, 44, 498, 170); c.clip()
+    c.translate(251, 411); c.rotate(-d.hdgDeg * Math.PI / 180)
+    c.drawImage(art!.rose!, -362, -362)
+    c.restore()
+  }
   const pxPerNm = R / d.rangeNm
   const toXY = (nN: number, nE: number): [number, number] => {
     const a = (-d.hdgDeg * Math.PI) / 180
@@ -371,7 +393,7 @@ export function drawBoeingNd(c: Ctx, S: number, d: BoeingNdInput): void {
   // Half-range ring (dashed).
   c.strokeStyle = C.white; c.lineWidth = 1.5 * k
   c.setLineDash([10 * k, 10 * k])
-  c.beginPath(); c.arc(ox, oy, R / 2, Math.PI * 1.22, Math.PI * 1.78); c.stroke()
+  if (!nativeArt) { c.beginPath(); c.arc(ox, oy, R / 2, Math.PI * 1.22, Math.PI * 1.78); c.stroke() }
   c.setLineDash([])
   txt(c, String(d.rangeNm / 2), ox - (R / 2) * 0.82, oy - (R / 2) * 0.62, 18 * k)
   // Airspace outlines and the engine-out glide ring (GA).
@@ -404,14 +426,14 @@ export function drawBoeingNd(c: Ctx, S: number, d: BoeingNdInput): void {
     if (i > 0) {
       const q = d.route[i - 1]!
       const [qx, qy] = toXY(q.nN, q.nE)
-      c.strokeStyle = p.active ? C.magenta : C.white; c.lineWidth = 3 * k
+      c.strokeStyle = p.active ? activeRoute : C.white; c.lineWidth = 3 * k
       c.beginPath(); c.moveTo(qx, qy); c.lineTo(x, y); c.stroke()
     }
-    c.strokeStyle = p.active ? C.magenta : C.white; c.lineWidth = 2 * k
+    c.strokeStyle = p.active ? activeRoute : C.white; c.lineWidth = 2 * k
     c.beginPath()
     for (let j = 0; j < 8; j++) { const r = j % 2 ? 4 * k : 11 * k, a = (j * Math.PI) / 4; j ? c.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r) : c.moveTo(x + r, y) }
     c.closePath(); c.stroke()
-    txt(c, p.id, x + 14 * k, y - 12 * k, 17 * k, p.active ? C.magenta : C.white, 'left')
+    txt(c, p.id, x + 14 * k, y - 12 * k, 17 * k, p.active ? activeRoute : C.white, 'left')
   }
   // Traffic (TCAS symbology).
   for (const t of d.traffic) {
@@ -431,32 +453,41 @@ export function drawBoeingNd(c: Ctx, S: number, d: BoeingNdInput): void {
     c.beginPath(); c.moveTo(ox, oy); c.lineTo(ox + Math.cos(a) * R, oy + Math.sin(a) * R); c.stroke()
     c.setLineDash([])
   }
-  line(d.selHdgDeg, C.magenta, true)
+  line(d.selHdgDeg, selectedHeading, true)
   line(d.trackDeg, C.white, false)
   c.restore()
-  // Compass arc.
-  c.strokeStyle = C.white; c.lineWidth = 2.5 * k
-  c.beginPath(); c.arc(ox, oy, R, Math.PI * 1.22, Math.PI * 1.78); c.stroke()
-  for (let h = Math.floor(d.hdgDeg / 5) * 5 - 50; h <= d.hdgDeg + 50; h += 5) {
-    const a = ((h - d.hdgDeg - 90) * Math.PI) / 180
-    const rel = h - d.hdgDeg
-    if (Math.abs(rel) > 50) continue
-    const len = (h % 10 === 0 ? 20 : 10) * k
-    c.beginPath(); c.moveTo(ox + Math.cos(a) * R, oy + Math.sin(a) * R); c.lineTo(ox + Math.cos(a) * (R - len), oy + Math.sin(a) * (R - len)); c.stroke()
-    if (h % 30 === 0) txt(c, String((((h % 360) + 360) % 360) / 10), ox + Math.cos(a) * (R - 40 * k), oy + Math.sin(a) * (R - 40 * k), 20 * k)
+  if (nativeArt) {
+    c.save()
+    c.drawImage(art!.range!, -4, 324)
+    c.drawImage(art!.heading!, 243, 74)
+    c.restore()
+  } else {
+    // Compass arc.
+    c.strokeStyle = C.white; c.lineWidth = 2.5 * k
+    c.beginPath(); c.arc(ox, oy, R, Math.PI * 1.22, Math.PI * 1.78); c.stroke()
+    for (let h = Math.floor(d.hdgDeg / 5) * 5 - 50; h <= d.hdgDeg + 50; h += 5) {
+      const a = ((h - d.hdgDeg - 90) * Math.PI) / 180
+      const rel = h - d.hdgDeg
+      if (Math.abs(rel) > 50) continue
+      const len = (h % 10 === 0 ? 20 : 10) * k
+      c.beginPath(); c.moveTo(ox + Math.cos(a) * R, oy + Math.sin(a) * R); c.lineTo(ox + Math.cos(a) * (R - len), oy + Math.sin(a) * (R - len)); c.stroke()
+      if (h % 30 === 0) txt(c, String((((h % 360) + 360) % 360) / 10), ox + Math.cos(a) * (R - 40 * k), oy + Math.sin(a) * (R - 40 * k), 20 * k)
+    }
+    const sa = ((d.selHdgDeg - d.hdgDeg - 90) * Math.PI) / 180
+    if (Math.abs((((d.selHdgDeg - d.hdgDeg) % 360) + 540) % 360 - 180) <= 50) {
+      c.strokeStyle = selectedHeading; c.lineWidth = 3 * k
+      c.beginPath(); c.rect(ox + Math.cos(sa) * R - 9 * k, oy + Math.sin(sa) * R - 6 * k, 18 * k, 12 * k); c.stroke()
+    }
+    // Heading box + pointer.
+    c.fillStyle = C.black; c.strokeStyle = C.white; c.lineWidth = 2 * k
+    c.fillRect(ox - 40 * k, 52 * k, 80 * k, 34 * k); c.strokeRect(ox - 40 * k, 52 * k, 80 * k, 34 * k)
+    c.fillStyle = C.white
+    c.beginPath(); c.moveTo(ox, oy - R + 2 * k); c.lineTo(ox - 9 * k, oy - R - 14 * k); c.lineTo(ox + 9 * k, oy - R - 14 * k); c.closePath(); c.fill()
   }
-  const sa = ((d.selHdgDeg - d.hdgDeg - 90) * Math.PI) / 180
-  if (Math.abs((((d.selHdgDeg - d.hdgDeg) % 360) + 540) % 360 - 180) <= 50) {
-    c.strokeStyle = C.magenta; c.lineWidth = 3 * k
-    c.beginPath(); c.rect(ox + Math.cos(sa) * R - 9 * k, oy + Math.sin(sa) * R - 6 * k, 18 * k, 12 * k); c.stroke()
+  if (!nativeArt) {
+    txt(c, String(Math.round(((d.hdgDeg % 360) + 360) % 360) || 360).padStart(3, '0'), ox, 70 * k, 26 * k)
+    txt(c, 'HDG', ox - 80 * k, 70 * k, 18 * k, C.green); txt(c, 'MAG', ox + 78 * k, 70 * k, 18 * k, C.green)
   }
-  // Heading box + pointer.
-  c.fillStyle = C.black; c.strokeStyle = C.white; c.lineWidth = 2 * k
-  c.fillRect(ox - 40 * k, 52 * k, 80 * k, 34 * k); c.strokeRect(ox - 40 * k, 52 * k, 80 * k, 34 * k)
-  txt(c, String(Math.round(((d.hdgDeg % 360) + 360) % 360) || 360).padStart(3, '0'), ox, 70 * k, 26 * k)
-  txt(c, 'HDG', ox - 80 * k, 70 * k, 18 * k, C.green); txt(c, 'MAG', ox + 78 * k, 70 * k, 18 * k, C.green)
-  c.fillStyle = C.white
-  c.beginPath(); c.moveTo(ox, oy - R + 2 * k); c.lineTo(ox - 9 * k, oy - R - 14 * k); c.lineTo(ox + 9 * k, oy - R - 14 * k); c.closePath(); c.fill()
   // Own-ship triangle.
   c.strokeStyle = C.white; c.lineWidth = 3 * k
   c.beginPath(); c.moveTo(ox, oy - 26 * k); c.lineTo(ox - 14 * k, oy + 12 * k); c.lineTo(ox + 14 * k, oy + 12 * k); c.closePath(); c.stroke()
@@ -560,6 +591,41 @@ export function drawBoeingEicas(c: Ctx, S: number, d: BoeingEicasInput): void {
     txt(c, i === 0 ? 'L' : 'R', x * k, 712 * k, 20 * k, C.white)
   }
   txt(c, `TOTAL ${Math.round(d.fuelKg[0] + d.fuelKg[1])} KG`, 384 * k, 740 * k, 20 * k)
+}
+
+// ---------------------------------------------------------------------------
+// Lower display unit: secondary engine page (values: see jet-secondary.ts — N2/oil/vibration are modeled)
+// ---------------------------------------------------------------------------
+
+export interface BoeingLowerDuInput {
+  engines: ReadonlyArray<{ n1Pct: number; n2Pct: number; ffKgH: number; oilPressPsi: number; oilTempC: number; oilQtyPct: number; vibN1: number; vibN2: number }>
+}
+
+export function drawBoeingLowerDu(c: Ctx, S: number, d: BoeingLowerDuInput): void {
+  const k = S / 768
+  c.fillStyle = C.black
+  c.fillRect(0, 0, S, S)
+  const n = Math.max(1, Math.min(4, d.engines.length))
+  const colW = (S - 40 * k) / n
+  const rows: Array<[string, (e: BoeingLowerDuInput['engines'][number]) => string, number]> = [
+    ['N2', (e) => e.n2Pct.toFixed(1), 150],
+    ['FF', (e) => (e.ffKgH / 1000).toFixed(2), 240],
+    ['OIL PRESS', (e) => String(Math.round(e.oilPressPsi)), 350],
+    ['OIL TEMP', (e) => String(Math.round(e.oilTempC)), 450],
+    ['OIL QTY', (e) => String(Math.round(e.oilQtyPct)), 550],
+    ['VIB N1', (e) => e.vibN1.toFixed(1), 650],
+  ]
+  for (const [label, fmt, y] of rows) {
+    txt(c, label, S / 2, (y - 36) * k, 20 * k, C.cyan)
+    for (let i = 0; i < n; i++) {
+      const cx = 20 * k + colW * (i + 0.5)
+      const e = d.engines[i]!
+      const bw = Math.min(150, colW / k * 0.7) * k, bh = 40 * k
+      c.strokeStyle = C.white; c.lineWidth = 2 * k
+      c.strokeRect(cx - bw / 2, y * k - bh / 2 + 8 * k, bw, bh)
+      txt(c, fmt(e), cx + bw / 2 - 8 * k, y * k + 8 * k, 28 * k, C.white, 'right')
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------

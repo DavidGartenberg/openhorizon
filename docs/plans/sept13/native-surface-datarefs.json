@@ -58,5 +58,59 @@
     "sim/flightmodel2/wing/elevator1_deg[9]",
     "sim/flightmodel2/wing/rudder1_deg[10]",
     "sim/flightmodel2/wing/rudder2_deg[10]"
+  ],
+  "SF50": [
+    "sim/flightmodel2/wing/aileron1_deg[0]",
+    "sim/flightmodel2/wing/aileron1_deg[1]",
+    "sim/flightmodel2/wing/elevator1_deg[8]",
+    "sim/flightmodel2/wing/elevator1_deg[9]"
+  ],
+  "EVOT": [
+    "sim/flightmodel2/wing/aileron1_deg[4]",
+    "sim/flightmodel2/wing/aileron1_deg[5]",
+    "sim/flightmodel2/wing/elevator1_deg[8]",
+    "sim/flightmodel2/wing/rudder1_deg[10]"
+  ],
+  "RV10": [
+    "sim/flightmodel2/wing/aileron1_deg[0]",
+    "sim/flightmodel2/wing/aileron1_deg[1]",
+    "sim/flightmodel2/wing/elevator1_deg[8]",
+    "sim/flightmodel2/wing/rudder1_deg[10]"
+  ],
+  "L5": [
+    "sim/flightmodel2/wing/aileron1_deg[0]",
+    "sim/flightmodel2/wing/aileron1_deg[1]",
+    "sim/flightmodel2/wing/elevator1_deg[8]",
+    "sim/flightmodel2/wing/rudder1_deg[10]"
+  ],
+  "ARLT": [
+    "sim/flightmodel2/wing/aileron1_deg[0]",
+    "sim/flightmodel2/wing/aileron1_deg[1]",
+    "sim/flightmodel2/wing/elevator1_deg[8]",
+    "sim/flightmodel2/wing/elevator1_deg[9]",
+    "sim/flightmodel2/wing/rudder1_deg[10]"
+  ],
+  "ALIA": [
+    "sim/flightmodel2/wing/aileron1_deg[2]",
+    "sim/flightmodel2/wing/aileron1_deg[3]",
+    "sim/flightmodel2/wing/aileron2_deg[4]",
+    "sim/flightmodel2/wing/aileron2_deg[5]",
+    "sim/flightmodel2/wing/elevator1_deg[8]",
+    "sim/flightmodel2/wing/elevator1_deg[9]",
+    "sim/flightmodel2/wing/elevator2_deg[8]",
+    "sim/flightmodel2/wing/elevator2_deg[9]",
+    "sim/flightmodel2/wing/rudder1_deg[10]",
+    "sim/flightmodel2/wing/rudder2_deg[11]"
+  ],
+  "F4": [
+    "sim/flightmodel2/wing/aileron1_deg[0]",
+    "sim/flightmodel2/wing/aileron1_deg[1]",
+    "sim/flightmodel2/wing/elevator1_deg[8]",
+    "sim/flightmodel2/wing/elevator1_deg[9]",
+    "sim/flightmodel2/wing/rudder1_deg[10]"
+  ],
+  "F14": [
+    "sim/flightmodel2/wing/rudder1_deg[10]",
+    "sim/flightmodel2/wing/rudder1_deg[11]"
   ]
 }

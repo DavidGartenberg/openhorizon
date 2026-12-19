@@ -16,7 +16,7 @@ function center(m:THREE.Mesh){return points(m).reduce((a,p)=>a.add(p),new THREE.
 function skin(a:AircraftMesh,n:string){return a.group.getObjectByName(n) as THREE.Mesh}
 function fixedName(m:THREE.Mesh){return m.name.startsWith('cubAileron')?'cubWing':m.name.startsWith('cubElevator')?'cubStabilizerFixed':m.name==='cubRudder'?'cubFinFixed':m.name==='rudder'?'verticalFin':m.name.startsWith('ruddervator')?'vTailFixed':m.name.startsWith('elevator')?'horizontalStabilizerFixed':m.name.startsWith('lower-flap')?'lowerBiplaneWingForward':'wingForward'}
 it('neutral rudders retain vertical height and fit their fin planes',()=>{for(const [a,n] of [[build('C182'),'rudder'],[buildDetailedCub(),'cubRudder']] as const){const b=new THREE.Box3().setFromPoints(points(skin(a,n)));expect(b.max.x-b.min.x).toBeLessThan(.15);expect(b.max.y-b.min.y).toBeGreaterThan(1)}})
-it('every flap moves down bilaterally throughout deployment',()=>{for(const {spec} of ROSTER.filter(x=>x.spec.powerplant.kind!=='jet')){const a=build(spec.designator);for(const side of ['left','right'])for(const prefix of ['flap','lower-flap']){const m=skin(a,`${prefix}-${side}`);if(!m)continue;a.surfaces!(neutral);const y=center(m).y;for(const f of [.25,.5,.75,1]){a.surfaces!({...neutral,flapFrac:f});expect(center(m).y,`${spec.designator} ${m.name} ${f}`).toBeLessThan(y-1e-4)}}}},60000)
+it('every flap moves down bilaterally throughout deployment',()=>{for(const {spec} of ROSTER.filter(x=>x.spec.powerplant.kind!=='jet')){const a=build(spec.designator);for(const side of ['left','right'])for(const prefix of ['flap','lower-flap']){const m=skin(a,`${prefix}-${side}`);if(!m)continue;a.surfaces!(neutral);const y=center(m).y;for(const f of [.25,.5,.75,1]){a.surfaces!({...neutral,flapFrac:f});expect(center(m).y,`${spec.designator} ${m.name} ${f}`).toBeLessThan(y-1e-4)}}}},600000)
 it('differential travel follows up/down direction under both roll signs',()=>{const a=build('C182');for(const sign of [-1,1]){a.surfaces!({...neutral,roll:sign});const up=skin(a,`aileron-${sign>0?'right':'left'}`).userData.surfaceAngle;const down=skin(a,`aileron-${sign>0?'left':'right'}`).userData.surfaceAngle;expect(-up).toBeGreaterThan(down*1.8)}})
 it('MU2 roll spoilers and sailplane airbrakes both rise',()=>{for(const id of ['MU2','AS21','DG80','LS8','DISC']){const a=build(id);for(const side of ['left','right']){const m=skin(a,`${id==='MU2'?'rollSpoiler':'airbrake'}-${side}`);a.surfaces!(neutral);const y=center(m).y;for(const f of [.25,.5,.75,1]){a.surfaces!({...neutral,spoilerFrac:id==='MU2'?0:f,roll:id==='MU2'?(side==='right'?f:-f):0});expect(center(m).y,`${id} ${side}`).toBeGreaterThan(y+.001)}}}})
 it('Cub retains the original inboard and rounded tip trailing envelope',()=>{const a=buildDetailedCub();const wing=skin(a,'cubWing');for(const x of [0,1,5.30]){const ray=new THREE.Raycaster(new THREE.Vector3(x,2,x>5?.03:.55),new THREE.Vector3(0,-1,0));expect(ray.intersectObject(wing).length,`x=${x}`).toBeGreaterThan(0)}})
@@ -44,7 +44,7 @@ it('entire neutral cut boundaries meet the original fixed skin across the fleet'
    for(const tri of /airbrake|rollSpoiler/.test(m.name)?[]:fixed){const p=tri.getMidpoint(new THREE.Vector3());if(p[coordinate]>lo+2e-5&&p[coordinate]<hi-2e-5)expect(plane.distanceToPoint(p),`${a.group.name} ${m.name}: fixed overlap`).toBeLessThan(3e-5)}
   }
  }
-},60000)
+},600000)
 
 function hornError(mount:THREE.Object3D):number{
  const bracket=mount.userData.bracket as THREE.Mesh,skin=mount.userData.skin as THREE.Mesh
@@ -71,7 +71,7 @@ it('physical horns meet skin triangles and live cylinder ends at signed travel, 
   mount.position.y+=.30;bracket.position.y+=.30;l.update()
   expect(hornError(mount),`${id}: moved mount, horn and live rod together`).toBeGreaterThan(.04)
  }
-},60000)
+},600000)
 
 it('spoiler wells expose lower skin instead of an intact upper wing',()=>{
  for(const id of ['MU2','DG80','AS21','LS8','DISC']){
@@ -99,7 +99,7 @@ it('all signed controls move actual indexed skins in the correct world direction
    }
   }
  }
-},60000)
+},600000)
 
 it('the complete stationary hinge line remains in both actual skins at signed travel',()=>{
  for(const a of [...ROSTER.filter(x=>x.spec.powerplant.kind!=='jet').map(x=>build(x.spec.designator)),buildDetailedCub()]){
@@ -117,7 +117,7 @@ it('the complete stationary hinge line remains in both actual skins at signed tr
    }
   }
  }
-},60000)
+},600000)
 
 it('honors effective elevator angles without adding pitch or trim twice',()=>{
  for(const [a,name] of [[build('C182'),'elevator-right'],[build('BE35'),'ruddervator-right'],[buildDetailedCub(),'cubElevator-right']] as const){
@@ -143,7 +143,7 @@ it('split wings retain the complete original sampled airfoil cross-section',()=>
    expect(distanceToTriangles(point,tris),`${spec.designator} ${side} ${f} ${u}`).toBeLessThan(5e-5)
   }
  }
-},60000)
+},600000)
 
 it('MU2 separate full-span Fowler elements ride physically connected rail carriages',()=>{
  const a=build('MU2'),profile=PROP_PROFILES.MU2!

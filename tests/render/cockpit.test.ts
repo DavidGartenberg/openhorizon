@@ -109,7 +109,7 @@ describe('panelLayoutFor: every jet flies the 737NG flight deck', () => {
     for (const e of ROSTER) {
       const params = rosterParams(e.spec.designator)!
       const layout = panelLayoutFor(e.spec.designator, params.trimIsStabilizer ?? false)
-      if (e.spec.powerplant.kind === 'jet') { jets++; expect(layout, e.spec.designator).toBe('boeingNG'); expect(params.jet?.engines).toBeGreaterThanOrEqual(2); expect(params.jet!.engines).toBeLessThanOrEqual(4) }
+      if (e.spec.powerplant.kind === 'jet') { jets++; expect(layout, e.spec.designator).toBe('boeingNG'); expect(params.jet?.engines).toBeGreaterThanOrEqual(e.spec.designator === 'SF50' ? 1 : 2) /* the Vision Jet is single-engine */; expect(params.jet!.engines).toBeLessThanOrEqual(4) }
       else { others++; expect(layout, e.spec.designator).toBe('g1000') }
     }
     expect(jets).toBeGreaterThan(40); expect(others).toBeGreaterThan(30)

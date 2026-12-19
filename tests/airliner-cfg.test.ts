@@ -19,7 +19,7 @@ describe('airliner visual configs (fleet-wide)', () => {
         spanM: s.spanM,
         powerplant: { kind: s.powerplant.kind, count: 'count' in s.powerplant ? s.powerplant.count : undefined },
       })
-      expect(cfg.lengthM, s.designator).toBeGreaterThan(10)
+      expect(cfg.lengthM, s.designator).toBeGreaterThan(9) // the Vision Jet is 9.4 m
       expect(cfg.spanM, s.designator).toBeGreaterThan(8)
       // Light business jets have ~1.65 m DIAMETER cabins. The previous
       // universal 1.2 m radius floor enforced the visibly oversized bodies.
@@ -28,7 +28,7 @@ describe('airliner visual configs (fleet-wide)', () => {
       // nose gear ahead of CG, mains just behind (transport geometry)
       expect(cfg.gear[0]!.x, s.designator).toBeGreaterThan(0)
       expect(cfg.gear[1]!.x, s.designator).toBeLessThan(0)
-      expect([2, 3, 4]).toContain(cfg.engines.count)
+      expect([1, 2, 3, 4]).toContain(cfg.engines.count)
     }
   })
 

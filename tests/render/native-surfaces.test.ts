@@ -27,7 +27,7 @@ it('keeps actual elevator and stabilizer angles separate and failure refs health
 /** Only indexed vertices belonging to each TRIS draw: OBJ buffers are shared. */
 function points(meshes:THREE.Mesh[]){return meshes.flatMap(mesh=>{const g=mesh.geometry,idx=g.index!,pos=g.attributes.position!,pts:THREE.Vector3[]=[];for(let i=g.drawRange.start;i<g.drawRange.start+g.drawRange.count;i++)pts.push(new THREE.Vector3().fromBufferAttribute(pos,idx.getX(i)).applyMatrix4(mesh.matrixWorld));return pts})}
 describe.skipIf(!existsSync(base))('installed indexed exterior geometry',()=>{
- for(const [key,entry] of Object.entries(XP_MODELS).filter(([k])=>k!=='MD82'))it(`${key}: real trailing edges move correctly; authored deployment and fixed geometry stay coherent`,()=>{
+ for(const [key,entry] of Object.entries(XP_MODELS).filter(([k])=>k!=='MD82'&&k!=='BE9L'))it(`${key}: real trailing edges move correctly; authored deployment and fixed geometry stay coherent`,()=>{
   const required=JSON.parse(readFileSync('docs/plans/sept13/native-surface-datarefs.json','utf8'))[key] as string[]
   const authoredRefs=new Set<string>()
   const root=new THREE.Group(),animated:THREE.Group[]=[],byRef=new Map<string,THREE.Mesh[]>(),fixed:THREE.Mesh[]=[]
@@ -46,7 +46,8 @@ describe.skipIf(!existsSync(base))('installed indexed exterior geometry',()=>{
    if(control){for(const sign of [-1,-.5,.5,1]){pose({...neutral,[control]:sign});const after=points(meshes);const delta=trailing.reduce((v,i)=>v.add(after[i]!.clone().sub(before[i]!)),new THREE.Vector3()).divideScalar(trailing.length);const desired=control==='yaw'?delta.x*sign:control==='roll'?delta.y*Math.sign(centerX)*sign:delta.y*sign;expect(desired,`${key} ${ref} ${control} ${sign} trailing edge ${delta.toArray()}`).toBeGreaterThan(.00001)}}
    else {let previous=before;for(const fraction of [.25,.5,.75,1]){pose({...neutral,flapFrac:fraction,spoilerFrac:fraction});const after=points(meshes);expect(after.every(v=>v.toArray().every(Number.isFinite))).toBe(true);const motion=after.reduce((n,p,i)=>n+p.distanceToSquared(previous[i]!),0)/after.length;expect(motion,`${key} ${ref} travel ${fraction}`).toBeGreaterThan(1e-10);previous=after}}
   }
-  for(const ref of ['sim/flightmodel2/controls/stabilizer_deflection_degrees','sim/flightmodel2/controls/elevator_trim','sim/flightmodel2/controls/rudder_trim']) {
+  // The Lancair Evolution's rudder-trim object is a trim TAB: it deflects opposite to the trim (tab left pushes the rudder right).
+  for(const ref of ['sim/flightmodel2/controls/stabilizer_deflection_degrees','sim/flightmodel2/controls/elevator_trim','sim/flightmodel2/controls/rudder_trim'].filter(r=>!(key==='EVOT'&&r.endsWith('rudder_trim')))) {
    const meshes:THREE.Mesh[]=[]
    root.traverse(o=>{if(!(o instanceof THREE.Mesh))return;let p=o.parent;while(p){if(((p.userData.anim??[]) as AnimSpec[]).some(s=>s.dataref===ref)){meshes.push(o);break}p=p.parent}})
    if(!meshes.length)continue

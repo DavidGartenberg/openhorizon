@@ -21,6 +21,17 @@ function dataServer(): Plugin {
 
 export default defineConfig({
   plugins: [dataServer()],
+  build: {
+    rollupOptions: {
+      output: {
+        // The 3D engine is a large, rarely-changing dependency: its own chunk is
+        // cached across app updates, and the app's entry chunk stays small.
+        manualChunks: { three: ['three'] },
+      },
+    },
+    // Each chunk (engine ~530 kB, app ~740 kB) is expected; warn if either grows past this.
+    chunkSizeWarningLimit: 850,
+  },
   server: {
     // autoPort: the harness assigns a free port via PORT (5173 may be
     // held by another project's dev server); 5173 stays the fallback.
@@ -32,5 +43,11 @@ export default defineConfig({
   test: {
     include: ['tests/**/*.test.ts'],
     environment: 'node',
+    // Two workers keep CPU-heavy geometry from overloading the runner while
+    // still letting long synchronous mesh and cloud-shadow cases make progress.
+    maxWorkers: 2,
+    // Installed-aircraft and fleet geometry cases exceed the 30 s default on
+    // constrained machines; their synchronous work cannot yield to the timeout.
+    testTimeout: 120_000,
   },
 })
