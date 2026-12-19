@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { drawAirbusEwd, drawAirbusPfd, drawAirbusSystems } from '../../src/cockpit/airbus-displays'
+import { drawAirbusEwd, drawAirbusPfd, drawAirbusSystems, type AirbusPfdArt } from '../../src/cockpit/airbus-displays'
 import { makeRecordingCtx } from './canvas-stub'
 
 it('shows live Airbus flight modes and current flight data without Boeing annunciations', () => {
@@ -21,6 +21,24 @@ it('shows live Airbus flight modes and current flight data without Boeing annunc
     fma: { at: '', pitch: 'ALT HOLD', pitchArmed: '', roll: 'VOR/LOC', rollArmed: '', ap: 'CMD' },
   }, 'gps')
   expect(gps.texts.map(t => t.text)).toContain('NAV'); expect(gps.texts.map(t => t.text)).not.toContain('LOC')
+})
+
+it('uses the installed A330 PFD background and pitch ladder at the ACF screen positions', () => {
+  const c = makeRecordingCtx()
+  const art = {
+    background: { naturalWidth: 496, naturalHeight: 494 },
+    horizon: { naturalWidth: 300, naturalHeight: 960 },
+    horizonTicks: { naturalWidth: 240, naturalHeight: 274 },
+  } as unknown as AirbusPfdArt
+  drawAirbusPfd(c, 502, {
+    iasKt: 138, trendKt10s: 5, mach: .22, selSpeedKt: 150, vmoKt: 330, stallKt: 117,
+    pitchDeg: 4, rollDeg: -3, slipDeg: .2, altFt: 2460, selAltFt: 3000, baroInHg: 29.92,
+    vsFpm: -530, hdgDeg: 282, selHdgDeg: 284, trackDeg: 280, radioAltFt: 2350, onGround: false,
+    gs: .2, loc: -.25, fma: { at: 'MCP SPD', pitch: 'G/S', pitchArmed: '', roll: 'VOR/LOC', rollArmed: '', ap: 'CMD' },
+  }, 'loc', art)
+  expect(c.calls.filter(call => call.fn === 'drawImage').map(call => call.args.slice(0, 3))).toEqual([
+    [art.horizon, -150, -480], [art.horizonTicks, 105, 122], [art.background, 3, 5],
+  ])
 })
 
 it('draws each actual engine and uses live systems data for fuel, gear and speedbrake', () => {

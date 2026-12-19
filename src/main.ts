@@ -24,7 +24,7 @@ import { atFitment, atGainsFor, autothrottleModeForAp, makeAutothrottle, stepAut
 import { autolandConfigFor, makeAutolandState, stepAutoland, radioAltitudeFt, type AutolandConfig, type AutolandOutput } from './sim/autoland'
 import { jetSecondary } from './cockpit/jet-secondary'
 import { drawBoeingNd, drawBoeingEicas, drawBoeingLowerDu, drawIsfd, boeingFma, egtFromN1, drawSquareFitted, drawMfdWithEngines, type BoeingEicasInput, type BoeingNdInput, type BoeingPfdInput } from './cockpit/boeing-displays'
-import { drawAirbusPfd, drawAirbusSystems } from './cockpit/airbus-displays'
+import { drawAirbusSystems } from './cockpit/airbus-displays'
 import { animate737, setInteriorFillScale, update737Live } from './render/cockpit-737'
 import { BoeingAuralsAudio } from './audio/boeing-aurals-audio'
 import { loadCustomPack } from './audio/custom-audio-pack'
@@ -3038,7 +3038,7 @@ function update737Deck(d: typeof aircraft.data, nav: ReturnType<typeof computeTu
   }
   if (xpCockpit?.airbusPanel) {
     const p = xpCockpit.airbusPanel
-    p.display('captPfd', (c, size) => drawAirbusPfd(c, size, makeBoeingPfdInput(d, nav, iasKt, altFt, vsFpm), apState.lateralMode === 'NAV' ? lastGpsLegCourse === undefined ? 'vor' : 'gps' : 'loc'))
+    p.pfd(makeBoeingPfdInput(d, nav, iasKt, altFt, vsFpm), apState.lateralMode === 'NAV' ? lastGpsLegCourse === undefined ? 'vor' : 'gps' : 'loc')
     p.display('captNd', (c, size) => drawBoeingNd(c, size, ndIn, 'airbus'))
     p.upper(eng)
     p.display('lower', (c, size) => drawAirbusSystems(c, size, {

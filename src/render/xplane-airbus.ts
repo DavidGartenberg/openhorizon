@@ -1,5 +1,6 @@
 import { drawNativeEcam, ECAM_IMAGES, type EcamArt } from '../cockpit/airbus-ecam'
-import { drawAirbusEwd } from '../cockpit/airbus-displays'
+import { A333_PFD_ART, drawAirbusEwd, drawAirbusPfd, type AirbusPfdArt } from '../cockpit/airbus-displays'
+import type { BoeingPfdInput } from '../cockpit/boeing-displays'
 import type { BoeingEicasInput } from '../cockpit/boeing-displays'
 import * as THREE from 'three'
 import { ROSTER } from '../sim/aircraft/roster'
@@ -65,6 +66,7 @@ export class XpAirbusPanel {
   private readonly ctx: CanvasRenderingContext2D
   private readonly fcuArt: AirbusFcuArt = {}
   private readonly ecamArt: EcamArt = {}
+  private readonly pfdArt: AirbusPfdArt = {}
   readonly warnings: string[] = []
   private disposed = false
 
@@ -94,6 +96,8 @@ export class XpAirbusPanel {
         loadImage(spec.path, img => { this.fcuArt[key as keyof AirbusFcuArt] = img })),
       ...Object.entries(ECAM_IMAGES).map(([key, name]) =>
         loadImage(`cockpit_3d/generic/${name}.png`, img => { this.ecamArt[key as keyof EcamArt] = img })),
+      ...Object.entries(A333_PFD_ART).map(([key, path]) =>
+        loadImage(`cockpit_3d/generic/${path}.png`, img => { this.pfdArt[key as keyof AirbusPfdArt] = img })),
     ])
   }
 
@@ -117,6 +121,10 @@ export class XpAirbusPanel {
 
   /** FCU digits use the A330.acf panel positions (canvas y = 768 − POS y). */
   fcu(s: AirbusFcuState): void { drawAirbusFcu(this.ctx, s, this.fcuArt) }
+
+  pfd(input: BoeingPfdInput, navSource: 'gps' | 'vor' | 'loc' = 'loc'): void {
+    this.display('captPfd', (ctx, size) => drawAirbusPfd(ctx, size, input, navSource, this.pfdArt))
+  }
 
   commit(): void { this.texture.needsUpdate = true }
   dispose(): void { this.disposed = true; this.texture.dispose() }

@@ -23,10 +23,37 @@ const MODE: Readonly<Record<string, string>> = {
 }
 const airbusMode = (s: string) => MODE[s] ?? s
 
+export const A333_PFD_ART = {
+  background: 'PFD/PFD_background-1',
+  horizon: 'PFD/Horizon/horizon_pfd_bg-1',
+  horizonTicks: 'PFD/Horizon/horizon_pfd_normal_law_ticks-1',
+} as const
+export type AirbusPfdArt = Partial<Record<keyof typeof A333_PFD_ART, CanvasImageSource & { naturalWidth: number; naturalHeight: number }>>
+
+function pitchOffset(pitch: number): number {
+  const points = [[-30, 128], [-20, 94], [-10, 54], [-5, 28], [20, -112], [25, -138], [30, -156]] as const
+  const p = clamp(pitch, -30, 30)
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1]!, b = points[i]!
+    if (p <= b[0]) return a[1] + (b[1] - a[1]) * (p - a[0]) / (b[0] - a[0])
+  }
+  return points.at(-1)![1]
+}
+
 /** Airbus presentation of the sim's existing flight data. No Airbus-only
  * automation or protections are inferred from the appearance of the deck. */
-export function drawAirbusPfd(c: Ctx, size: number, d: BoeingPfdInput, navSource: 'gps' | 'vor' | 'loc' = 'loc'): void {
+export function drawAirbusPfd(c: Ctx, size: number, d: BoeingPfdInput, navSource: 'gps' | 'vor' | 'loc' = 'loc', art: AirbusPfdArt = {}): void {
   begin(c, size)
+  const nativeArt = !!art.background && !!art.horizon && !!art.horizonTicks
+  const cx = nativeArt ? 225 : 246, cy = nativeArt ? 259 : 244
+  if (nativeArt) {
+    c.save(); c.beginPath(); c.rect(105, 122, 240, 274); c.clip()
+    c.translate(cx, cy); c.rotate(-d.rollDeg * Math.PI / 180); c.translate(0, -pitchOffset(d.pitchDeg))
+    c.drawImage(art.horizon!, -150, -480)
+    c.restore()
+    c.drawImage(art.horizonTicks!, 105, 122)
+    c.drawImage(art.background!, 3, 5)
+  }
   const cols = [54, 156, 258, 360, 462]
   for (let i = 1; i < cols.length; i++) line(c, cols[i]! - 51, 9, cols[i]! - 51, 67)
   const rollMode = d.fma.roll === 'VOR/LOC' ? (navSource === 'gps' ? 'NAV' : navSource === 'vor' ? 'VOR' : 'LOC') : d.fma.roll
@@ -36,28 +63,34 @@ export function drawAirbusPfd(c: Ctx, size: number, d: BoeingPfdInput, navSource
   if (d.fma.pitchArmed) text(c, airbusMode(d.fma.pitchArmed), 156, 52, 16, CYAN)
   if (d.fma.rollArmed) text(c, d.fma.rollArmed === 'VOR/LOC' ? navSource === 'gps' ? 'NAV' : navSource === 'vor' ? 'VOR' : 'LOC' : airbusMode(d.fma.rollArmed), 258, 52, 16, CYAN)
 
-  const cx = 246, cy = 244
-  clip(c, 122, 112, 248, 264)
-  c.translate(cx, cy); c.rotate(-d.rollDeg * Math.PI / 180)
-  const pitch = clamp(d.pitchDeg, -90, 90) * 5
-  c.fillStyle = '#1494c6'; c.fillRect(-768, -768 + pitch, 1536, 768)
-  c.fillStyle = '#8c4f33'; c.fillRect(-768, pitch, 1536, 768)
-  line(c, -768, pitch, 768, pitch)
-  for (let deg = -30; deg <= 30; deg += 5) {
-    if (!deg) continue
-    const y = pitch - deg * 5, major = deg % 10 === 0, w = major ? 41 : 20
-    line(c, -w, y, w, y)
-    if (major) { text(c, String(Math.abs(deg)), -w - 16, y, 13); text(c, String(Math.abs(deg)), w + 16, y, 13) }
+  if (!nativeArt) {
+    clip(c, 122, 112, 248, 264)
+    c.translate(cx, cy); c.rotate(-d.rollDeg * Math.PI / 180)
+    const pitch = clamp(d.pitchDeg, -90, 90) * 5
+    c.fillStyle = '#1494c6'; c.fillRect(-768, -768 + pitch, 1536, 768)
+    c.fillStyle = '#8c4f33'; c.fillRect(-768, pitch, 1536, 768)
+    line(c, -768, pitch, 768, pitch)
+    for (let deg = -30; deg <= 30; deg += 5) {
+      if (!deg) continue
+      const y = pitch - deg * 5, major = deg % 10 === 0, w = major ? 41 : 20
+      line(c, -w, y, w, y)
+      if (major) { text(c, String(Math.abs(deg)), -w - 16, y, 13); text(c, String(Math.abs(deg)), w + 16, y, 13) }
+    }
+    c.restore()
   }
-  c.restore()
-  for (const deg of [-60, -45, -30, -20, -10, 0, 10, 20, 30, 45, 60]) {
-    const a = (deg - 90) * Math.PI / 180, r = deg % 30 === 0 ? 148 : 142
-    line(c, cx + Math.cos(a) * 132, cy + Math.sin(a) * 132, cx + Math.cos(a) * r, cy + Math.sin(a) * r)
+  if (!nativeArt) {
+    for (const deg of [-60, -45, -30, -20, -10, 0, 10, 20, 30, 45, 60]) {
+      const a = (deg - 90) * Math.PI / 180, r = deg % 30 === 0 ? 148 : 142
+      line(c, cx + Math.cos(a) * 132, cy + Math.sin(a) * 132, cx + Math.cos(a) * r, cy + Math.sin(a) * r)
+    }
+    const roll = clamp(d.rollDeg, -60, 60) * Math.PI / 180
+    c.save(); c.translate(cx, cy); c.rotate(-roll)
+    c.fillStyle = YELLOW; c.beginPath(); c.moveTo(0, -130); c.lineTo(7, -119); c.lineTo(-7, -119); c.closePath(); c.fill()
+    c.fillRect(clamp(d.slipDeg * 2, -16, 16) - 6, -117, 12, 3); c.restore()
+    line(c, cx - 91, cy, cx - 38, cy, YELLOW, 3); line(c, cx - 38, cy, cx - 38, cy + 15, YELLOW, 3)
+    line(c, cx + 91, cy, cx + 38, cy, YELLOW, 3); line(c, cx + 38, cy, cx + 38, cy + 15, YELLOW, 3)
+    c.fillStyle = YELLOW; c.fillRect(cx - 3, cy - 3, 6, 6)
   }
-  const roll = clamp(d.rollDeg, -60, 60) * Math.PI / 180
-  c.save(); c.translate(cx, cy); c.rotate(-roll)
-  c.fillStyle = YELLOW; c.beginPath(); c.moveTo(0, -130); c.lineTo(7, -119); c.lineTo(-7, -119); c.closePath(); c.fill()
-  c.fillRect(clamp(d.slipDeg * 2, -16, 16) - 6, -117, 12, 3); c.restore()
   if (d.fd && d.fma.ap) {
     const x = cx + clamp((d.fd.bankDeg - d.rollDeg) * 3, -73, 73), y = cy - clamp((d.fd.pitchDeg - d.pitchDeg) * 5, -76, 76)
     line(c, x, cy - 67, x, cy + 67, GREEN, 3); line(c, cx - 67, y, cx + 67, y, GREEN, 3)
@@ -68,7 +101,7 @@ export function drawAirbusPfd(c: Ctx, size: number, d: BoeingPfdInput, navSource
 
   const tape = (x: number, w: number, value: number, step: number, spread: number, sel: number, min: number, labelsEvery: number): void => {
     clip(c, x, 104, w, 280)
-    c.fillStyle = '#273239'; c.fillRect(x, 104, w, 280)
+    if (!nativeArt) { c.fillStyle = '#273239'; c.fillRect(x, 104, w, 280) }
     const y = (v: number) => cy - (v - value) * spread
     const n = Math.ceil(142 / (step * spread))
     for (let i = -n; i <= n; i++) {
@@ -91,8 +124,8 @@ export function drawAirbusPfd(c: Ctx, size: number, d: BoeingPfdInput, navSource
     text(c, String(Math.round(value)), x + w / 2, cy, 22, GREEN)
     text(c, String(Math.round(sel)), x + w / 2, 88, 17, CYAN)
   }
-  tape(26, 76, d.iasKt, 10, 3.15, d.selSpeedKt, 30, 20)
-  tape(390, 85, d.altFt, 100, .32, d.selAltFt, -1000, 500)
+  tape(nativeArt ? 13 : 26, nativeArt ? 50 : 76, d.iasKt, 10, 3.15, d.selSpeedKt, 30, 20)
+  tape(nativeArt ? 371 : 390, nativeArt ? 50 : 85, d.altFt, 100, nativeArt ? .118 : .32, d.selAltFt, -1000, 500)
   line(c, 486, 126, 486, 362)
   const vs = vsiFraction(d.vsFpm)
   line(c, 507, cy, 487, cy - vs * 116, GREEN, 2.5)
@@ -116,7 +149,7 @@ export function drawAirbusPfd(c: Ctx, size: number, d: BoeingPfdInput, navSource
   const selected = cx + clamp(delta(d.selHdgDeg, d.hdgDeg), -33, 33) * 4
   line(c, selected, 423, selected, 437, CYAN, 3); c.restore()
   text(c, String(Math.round(angle(d.hdgDeg)) % 360).padStart(3, '0'), cx, 481, 22, GREEN)
-  if (d.mach >= .4) text(c, d.mach.toFixed(3), 63, 482, 17, GREEN)
+  if (d.mach >= .4) text(c, d.mach.toFixed(3), nativeArt ? 41 : 63, nativeArt ? 427 : 482, 17, GREEN)
   text(c, `${Math.round(d.baroInHg * 33.8639)} hPa`, 429, 482, 16, CYAN)
   c.restore()
 }
