@@ -1,5 +1,18 @@
 # Current state and session handoff
 
+## Latest follow-up (2026-12-18)
+
+The code follow-up is committed locally as `f9df5ff0b7c99d197a7bee82b85f22c4138fa35e`
+on the detached PR #9 worktree, whose parent/pushed head was `e0beaff`. It
+corrects the native A330 ECAM fuel-flow digits for X-Plane's ROUND_TENS atlas:
+simulated kg/h values are divided by ten before drawing. A regression check
+asserts both engine digit sequences. `npm test` passed (195 files, 2,642
+passed, 4 skipped), `npm run validate` passed (589 passed, 4 skipped), and
+`npm run build` passed (208 modules; existing 850 kB chunk warning; output
+1,016.82 kB). Focused Airbus ECAM and Boeing artwork tests passed (14 tests).
+The code commit is not yet confirmed on GitHub; a live GitHub API check failed
+to connect. The exact-head hosted CI and open-PR audit still need refreshing.
+
 Audited **2026-12-18** in a detached follow-up checkout based on PR #9 remote
 head `09b3a6de4428588132a2f73c2ca6decf6234f715`. Local commits include the
 worker-cap change (`2ef898e`), reviewed AP altitude-capture fix
@@ -124,6 +137,10 @@ Commands used the repo Node toolchain (`~/.local/node/bin` on PATH).
 | Combined tree after X-Plane fleet import: `npm run validate` | PASS | 6 files, 589 passed, 4 skipped |
 | Combined tree after X-Plane fleet import: `npm run build` | PASS | TypeScript and Vite; 207 modules, 1,014.65 kB app chunk exceeds the existing 850 kB warning threshold |
 | Combined tree `npm audit --audit-level=low` | NOT VERIFIED | Registry endpoint unavailable (`ENOTFOUND registry.npmjs.org`); package manifests and lockfile were unchanged |
+| ECAM follow-up `npm test` | PASS | 195 files, 2,642 passed and 4 skipped; exact source commit `f9df5ff` |
+| ECAM follow-up `npm run validate` | PASS | 589 passed and 4 skipped |
+| ECAM follow-up `npm run build` | PASS | TypeScript and Vite; 208 modules, 1,016.82 kB app chunk exceeds the existing 850 kB warning threshold |
+| ECAM + Boeing artwork focused tests | PASS | 2 files, 14 passed |
 
 Keep the untracked DG800 files in the original user checkout preserved and out
 of commits. They still have five known failing assertions and cause local
@@ -135,7 +152,9 @@ the separate DG800 WIP into this branch.
 
 ## Live GitHub state
 
-Queried with `gh pr list` on 2026-12-18:
+Last successful full query was `gh pr list` on 2026-12-18. A refresh on
+2026-12-18 failed to connect to `api.github.com`; the latest local ECAM commit
+and its hosted checks are not yet verified upstream.
 
 | PR | Remote head | State/checks | Required next step |
 |---|---|---|---|
@@ -162,8 +181,9 @@ installed X-Plane asset bytes or derived artwork; they stream locally through
   and onboarding documentation were published in `a3d3879`. Follow-ups add
   native FCU glyphs, correct Boeing spoiler/old-shader paint, stabilize vertical
   mode capture, bound Vitest workers/timeouts and import the installed fixed-wing
-  types. These changes are pushed through `ca1a7d4`; the worktree is clean.
-  Do not stage `tests/dg800-*.test.ts`.
+  types. These changes were pushed through `ca1a7d4`. The ECAM fuel-flow
+  correction is now committed locally as `f9df5ff` and needs an upstream push
+  and exact-head CI check. Do not stage `tests/dg800-*.test.ts`.
 - The goal's fleet-wide texture requirement is incomplete. Non-A333 Airbus
   exteriors still retain procedural paint; some other types still use procedural
   fallbacks or scaled exterior donors. The A330 exterior has several separately

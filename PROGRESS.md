@@ -3505,3 +3505,9 @@ See `docs/atc-radio.md`. What changed:
 - Fixed overlapping artwork at raked wingtips and repeated donor paint across adjacent spoiler panels. A partial set of donor charts now leaves a single coherent livery on the aircraft. Reproduced both mapping and partial-load failures before the fix.
 - Added the installed two-engine A330 upper ECAM face, row-specific digit strips, needles, fuel label and unavailable indicators to the live flight and inspection scene. Physical quantities come from the existing simulator engine inputs. The four-engine layout remains available for larger Airbus variants. The isolated A333 browser scene loaded 18 objects, 775 controls and zero asset warnings. Pixel equivalence with a running reference remains unverified.
 - The fleet cockpit test was decoding every installed interior twice to check device names. Retain draw and warning checks for every attachment, and verify instrument names during the same decode on their actual aircraft.
+
+### ECAM fuel-flow atlas correction (2026-12-18)
+
+- `f9df5ff`: use the installed A330 ROUND_TENS glyph atlas at its authored scale by converting simulated kg/h to tens before drawing. Added regression coverage for both engine values and corrected atlas row dimensions in the test fixture.
+- Verification on the exact source commit: focused Airbus ECAM/Boeing artwork tests passed (14); `npm test` passed (195 files, 2,642 passed, 4 skipped); `npm run validate` passed (589 passed, 4 skipped); `npm run build` passed (208 modules; existing 850 kB chunk warning, 1,016.82 kB output chunk). `git diff --check` passed before commit.
+- The change is committed locally on the detached PR #9 worktree. GitHub could not be reached for push/check refresh at the time of handoff. Reconnect, push the commit to `msfs-hud-graphics-autopilot`, verify exact-head CI and all open PRs. Pixel-identical Airbus PFD/ND/EWD and full fleet visual acceptance remain open; the user's 5173 flight was not reloaded.
