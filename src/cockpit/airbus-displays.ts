@@ -27,6 +27,10 @@ export const A333_PFD_ART = {
   background: 'PFD/PFD_background-1',
   horizon: 'PFD/Horizon/horizon_pfd_bg-1',
   horizonTicks: 'PFD/Horizon/horizon_pfd_normal_law_ticks-1',
+  fmaColumn12: 'PFD/FMA/column1_2_box-1',
+  fmaColumn3: 'PFD/FMA/column3_box-1',
+  fmaColumn4: 'PFD/FMA/column4_box-1',
+  fmaColumn5: 'PFD/FMA/column5_box-1',
 } as const
 export type AirbusPfdArt = Partial<Record<keyof typeof A333_PFD_ART, CanvasImageSource & { naturalWidth: number; naturalHeight: number }>>
 
@@ -61,7 +65,15 @@ export function drawAirbusPfd(c: Ctx, size: number, d: BoeingPfdInput, navSource
     c.drawImage(art.background!, 3, 5)
   }
   const cols = [54, 156, 258, 360, 462]
-  for (let i = 1; i < cols.length; i++) line(c, cols[i]! - 51, 9, cols[i]! - 51, 67)
+  const fmaArt = [art.fmaColumn12, art.fmaColumn12, art.fmaColumn3, art.fmaColumn4, art.fmaColumn5]
+  if (nativeArt && fmaArt.every(Boolean)) {
+    fmaArt.forEach((image, i) => {
+      const w = image!.naturalWidth, h = image!.naturalHeight
+      c.drawImage(image!, cols[i]! - w / 2, 5, w, h)
+    })
+  } else {
+    for (let i = 1; i < cols.length; i++) line(c, cols[i]! - 51, 9, cols[i]! - 51, 67)
+  }
   const rollMode = d.fma.roll === 'VOR/LOC' ? (navSource === 'gps' ? 'NAV' : navSource === 'vor' ? 'VOR' : 'LOC') : d.fma.roll
   ;[d.fma.at, d.fma.pitch, rollMode, d.fma.land ?? '', d.fma.ap].forEach((s, i) => {
     if (s) text(c, airbusMode(s), cols[i]!, 28, 17, i === 4 ? WHITE : GREEN)

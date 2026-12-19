@@ -30,6 +30,10 @@ it('uses the installed A330 PFD background and pitch ladder at the ACF screen po
     background: { naturalWidth: 496, naturalHeight: 494 },
     horizon: { naturalWidth: 300, naturalHeight: 960 },
     horizonTicks: { naturalWidth: 240, naturalHeight: 274 },
+    fmaColumn12: { naturalWidth: 98, naturalHeight: 24 },
+    fmaColumn3: { naturalWidth: 110, naturalHeight: 24 },
+    fmaColumn4: { naturalWidth: 86, naturalHeight: 24 },
+    fmaColumn5: { naturalWidth: 72, naturalHeight: 24 },
   } as unknown as AirbusPfdArt
   drawAirbusPfd(c, 502, {
     iasKt: 138, trendKt10s: 5, mach: .22, selSpeedKt: 150, vmoKt: 330, stallKt: 117,
@@ -39,6 +43,8 @@ it('uses the installed A330 PFD background and pitch ladder at the ACF screen po
   }, 'loc', art)
   expect(c.calls.filter(call => call.fn === 'drawImage').map(call => call.args.slice(0, 3))).toEqual([
     [art.horizon, -150, -480], [art.horizonTicks, 105, 122], [art.background, 3, 5],
+    [art.fmaColumn12, 5, 5], [art.fmaColumn12, 107, 5], [art.fmaColumn3, 203, 5],
+    [art.fmaColumn4, 317, 5], [art.fmaColumn5, 426, 5],
   ])
 })
 
