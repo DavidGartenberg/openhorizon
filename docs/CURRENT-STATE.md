@@ -2,21 +2,25 @@
 
 ## Latest follow-up (2026-12-19)
 
-Local source commit `27935ec` makes the Airbus ND load the installed A330 rose, range arc and heading marker
-from `/xp/` and overlays live simulator route, weather, traffic and guidance
-data. `XpAirbusPanel.nd` is the shared path used by the live simulator and its
-diagnostic page. The ACF-derived placements and local image dimensions are
-covered by a regression test. This is a native-art integration, not pixel
-identity with a running X-Plane ND.
+Local source commit `27935ec` makes the Airbus ND load the installed A330 rose,
+range arc and heading marker from `/xp/` and overlays live simulator route,
+weather, traffic and guidance data. `XpAirbusPanel.nd` is the shared path used
+by the live simulator and its diagnostic page. The ACF-derived placements and
+local image dimensions are covered by a regression test. This is a native-art
+integration, not pixel identity with a running X-Plane ND.
 
 Verification on this worktree: full `npm test` passed (195 files, 2,644 passed,
 4 skipped); `npm run validate` passed (589 passed, 4 skipped); `npm run build`
 passed (208 modules, existing 850 kB chunk warning, 1,018.42 kB output chunk).
 Isolated browser QA loaded A333, fitted A320 and fitted A388 with 18 objects,
 775 controls and zero warnings; A388 night rendered and the browser logged no
-warnings/errors. No X-Plane screenshot comparison was made. Source is committed
-locally; push and exact-head GitHub CI remain pending. The user's 5173 flight
-was not opened or reloaded.
+warnings/errors. No X-Plane screenshot comparison was made. The source and
+handoff are pushed at `bef362da668c0c89061544ef879af4b39f8e8abd` to PR #9;
+exact-head GitHub CI passed all stages in run
+[50464030397](https://github.com/DavidGartenberg/openhorizon/actions/runs/50464030397).
+PR #9 is OPEN/MERGEABLE. The refreshed audit found PRs #6, #8, #9 and #10
+OPEN/MERGEABLE; no PR was merged. The user's 5173 flight was not opened or
+reloaded.
 
 ## Latest follow-up (2026-12-18)
 
@@ -197,14 +201,17 @@ the separate DG800 WIP into this branch.
 
 ## Live GitHub state
 
-Queried with `gh pr list` on 2026-12-18 after the push:
+Queried with `gh pr list` on 2026-12-19 after the Airbus ND push:
 
 | PR | Remote head | State/checks | Required next step |
 |---|---|---|---|
-| #9, simulator work | `61527059bfb36069f431480950db04ae4f39de01` | MERGEABLE; exact-head `verify` passed; no blocking review | Airbus screen fidelity, full-fleet visual and material acceptance remain incomplete |
+| #9, simulator work | `bef362da668c0c89061544ef879af4b39f8e8abd` | MERGEABLE; exact-head `verify` passed; no blocking review | Airbus screen fidelity, full-fleet visual and material acceptance remain incomplete |
 | #8, shell UI | `dd97d411e12a29ad867b65f5a9da3a39f4288d66` | CLEAN and MERGEABLE; no checks configured | Its head is an ancestor of #9; no merge requested |
 | #6, Vitest 4 update | `ab9489fc414b48cd7199f1ad6c0f22368217ea57` | CLEAN and MERGEABLE; no checks configured on its base | Isolated full gates and zero-vulnerability audit passed; no merge requested |
+| #10, shader/physics work | `e83178c927faa649fb35f96dba9e721ca45b109c` | MERGEABLE; no blocking review decision | No checks configured; no merge requested |
 
+The exact-head CI run for the Airbus ND follow-up is
+[here](https://github.com/DavidGartenberg/openhorizon/actions/runs/50464030397).
 The exact-head CI run for the Airbus PFD follow-up is
 [here](https://github.com/DavidGartenberg/openhorizon/actions/runs/50445886347).
 The exact-head CI run for the ECAM code change is
