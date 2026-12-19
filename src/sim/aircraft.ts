@@ -404,6 +404,7 @@ export class Aircraft {
         this.P, this.intakePowerFactor,
       )
     }
+    if (this.P.electric) this.prop.fuelFlowKgS = 0 // battery-electric: nothing burns
     this.fuelKg = Math.max(this.fuelKg - this.prop.fuelFlowKgS * dt, 0)
 
     // ---- aero ----

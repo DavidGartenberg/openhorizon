@@ -124,9 +124,12 @@ function hasAutothrottle(d: string, turboprop: boolean): boolean {
 
 /** GA control: the stick types (Cubs, aerobatic, warbird, Diamond, gliders)
  *  and the Cirrus side-yoke; everything else flies a yoke. */
+/** Jets that fly their own X-Plane cockpit (xplane-ga-cockpits.ts) rather than an airliner deck. */
+const OWN_COCKPIT_JETS = new Set(['SF50', 'F4', 'F14'])
+
 function gaControlFor(d: string): GaProfile['control'] {
-  if (/^(CUB|J3|PA18|E300|P51|DA40|DA42|AS21|DG80|LS8|DISC)$/.test(d)) return 'stick'
-  if (/^SR2/.test(d)) return 'sideyoke'
+  if (/^(CUB|J3|PA18|E300|P51|DA40|DA42|AS21|DG80|LS8|DISC|RV10|L5|ARLT|EVOT|ALIA|F4|F14)$/.test(d)) return 'stick'
+  if (/^(SR2|SF50)/.test(d)) return 'sideyoke'
   return 'yoke'
 }
 
@@ -144,7 +147,9 @@ export function cockpitProfile(designator: string, P: AircraftParams, info: Prof
   const engines = Math.max(1, Math.min(4, info.powerplant.count ?? 1))
   const isJet = kind === 'jet' || !!P.jet
   const turboprop = kind === 'turboprop'
-  if (isJet || TRANSPORT_TURBOPROPS.has(d)) {
+  // Single-pilot jets the X-Plane install has its own cockpit for (Vision Jet, Phantom, Tomcat) fly that cockpit, not a
+  // two-crew airliner deck.
+  if ((isJet && !OWN_COCKPIT_JETS.has(d)) || TRANSPORT_TURBOPROPS.has(d)) {
     const maker = makerOf(d)
     const sidestick = maker === 'airbus' || d === 'FA7X'
     return {

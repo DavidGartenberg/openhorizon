@@ -43,11 +43,11 @@ export default defineConfig({
   test: {
     include: ['tests/**/*.test.ts'],
     environment: 'node',
-    // Keep CPU-heavy fleet geometry suites from competing with one another and
-    // exceeding their per-test timeouts on small CI runners.
+    // Two workers keep CPU-heavy geometry from overloading the runner while
+    // still letting long synchronous mesh and cloud-shadow cases make progress.
     maxWorkers: 2,
-    // The mesh-building suites are CPU-heavy: a cold cache on a small CI runner
-    // pushed single tests past the 5 s default (found in a fresh-clone run).
-    testTimeout: 30_000,
+    // Installed-aircraft and fleet geometry cases exceed the 30 s default on
+    // constrained machines; their synchronous work cannot yield to the timeout.
+    testTimeout: 120_000,
   },
 })

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { AT_CLIMB_LIMIT, atFitment, atGainsFor, makeAutothrottle, stepAutothrottle, type AtInputs } from '../src/sim/autothrottle'
+import { AT_CLIMB_LIMIT, atFitment, atGainsFor, autothrottleModeForAp, makeAutothrottle, stepAutothrottle, type AtInputs } from '../src/sim/autothrottle'
 import { makeAutopilotState, stepAutopilot, type AutopilotInputs } from '../src/sim/autopilot'
 import { Aircraft } from '../src/sim/aircraft'
 import { B738 } from '../src/sim/aircraft/b738'
@@ -10,6 +10,12 @@ const DT = 1 / 60
 const base: AtInputs = { armSwitch: true, iasKt: 250, targetKt: 250, verticalMode: 'ALT', pitchModeActive: true, altitudeFt: 10000, selectedAltFt: 10000, onGround: false, lever: 0.5 }
 
 describe('autothrottle modes', () => {
+  it('keeps FLC thrust scheduling active while FLC is armed for altitude capture', () => {
+    expect(autothrottleModeForAp('ALTS', 'FLC')).toBe('FLC')
+    expect(autothrottleModeForAp('ALTS', 'VS')).toBe('ALTS')
+    expect(autothrottleModeForAp('ALT', 'FLC')).toBe('ALT')
+  })
+
   it('OFF with the switch off, ARM until engaged, MCP SPD once a pitch mode flies', () => {
     const s = makeAutothrottle()
     expect(stepAutothrottle(s, DT, { ...base, armSwitch: false })).toBeNull(); expect(s.mode).toBe('OFF')

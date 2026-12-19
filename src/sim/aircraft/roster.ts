@@ -6,6 +6,7 @@ import type { AircraftParams } from './params'
 import { deriveParams } from './derive'
 import { CORE_ROSTER } from './roster-core'
 import { ROSTER_EXT } from './roster-ext'
+import { ROSTER_XPLANE } from './roster-xplane'
 import { Aircraft } from '../aircraft'
 import { trim } from '../trim'
 import { propEffectsYawNm } from '../prop-effects'
@@ -70,7 +71,7 @@ function selfAuditRigging(p: AircraftParams, cruiseTasKt?: number, cruiseAltFt?:
 export type { RosterTargets, RosterEntry } from './roster-core'
 export { variant } from './roster-core'
 
-export const ROSTER = [...CORE_ROSTER, ...ROSTER_EXT]
+export const ROSTER = [...CORE_ROSTER, ...ROSTER_EXT, ...ROSTER_XPLANE]
 
 const paramsCache = new Map<string, AircraftParams>()
 

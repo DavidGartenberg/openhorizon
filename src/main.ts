@@ -20,7 +20,7 @@ import { toSpokenAviation, CallsignBook, styleForAirport } from './audio/spoken-
 import { BrowserSpeechDriver } from './audio/browser-speech'
 import { makeSurfaceSmoother } from './render/surface-smoother'
 import { boeingAurals, makeAuralLatches } from './sim/boeing-aurals'
-import { atFitment, atGainsFor, makeAutothrottle, stepAutothrottle } from './sim/autothrottle'
+import { atFitment, atGainsFor, autothrottleModeForAp, makeAutothrottle, stepAutothrottle } from './sim/autothrottle'
 import { autolandConfigFor, makeAutolandState, stepAutoland, radioAltitudeFt, type AutolandConfig, type AutolandOutput } from './sim/autoland'
 import { jetSecondary } from './cockpit/jet-secondary'
 import { drawBoeingNd, drawBoeingEicas, drawBoeingLowerDu, drawIsfd, boeingFma, egtFromN1, drawSquareFitted, drawMfdWithEngines, type BoeingEicasInput, type BoeingNdInput, type BoeingPfdInput } from './cockpit/boeing-displays'
@@ -328,7 +328,8 @@ const FLEET: Record<string, {
 }
 const fleetKey = ((): string => {
   try {
-    const k = localStorage.getItem('oh-aircraft') ?? '172'
+    // ?aircraft=<key> picks the airplane for this page only (checking a type in its own tab); otherwise the last one flown.
+    const k = new URLSearchParams(location.search).get('aircraft') ?? localStorage.getItem('oh-aircraft') ?? '172'
     if (FLEET[k]) return k
     if (ROSTER.some((r) => r.spec.designator === k)) return k
     return '172'
@@ -3269,7 +3270,7 @@ function advanceFrame(elapsed: number, now: number): void {
       if (AT_FIT !== 'none' && alThrottle === null) {
         const atCmd = stepAutothrottle(autothrottle, dt, {
           armSwitch: atArmSwitch, engageAirborne: AT_FIT === 'assist', speedPressed: atSpeedPressed, disconnectPressed: atDisconnectPressed, resetLight: atResetPressed,
-          iasKt: aircraft.data.kias, targetKt: apTargets.iasTargetKt, verticalMode: apTargets.verticalMode,
+          iasKt: aircraft.data.kias, targetKt: apTargets.iasTargetKt, verticalMode: autothrottleModeForAp(apTargets.verticalMode, apUnderlying),
           pitchModeActive: apState.masterEnabled && apTargets.verticalMode !== 'PIT',
           altitudeFt: aircraft.data.altitudeFt, selectedAltFt: apTargets.altitudeBugFt, onGround: aircraft.data.onGround,
           lever: aircraft.controls.throttle,
@@ -4357,7 +4358,7 @@ Object.assign(window as unknown as Record<string, unknown>, {
   }),
   __ohImagery: (on: boolean) => tiles.setImagery(on),
   __ohPapi: () => airports.nearestPapi(mesh.group.position.x, mesh.group.position.y, mesh.group.position.z),
-  __ohFleet: () => ({ key: fleetKey, label: FLEET_ACTIVE.label, jet: !!aircraft.P.jet, n1: aircraft.data.n1Pct, gearPos: aircraft.gearPos, gearCmd: aircraft.gearDownCommanded }),
+  __ohFleet: () => ({ key: fleetKey, label: FLEET_ACTIVE.label, jet: !!aircraft.P.jet, n1: aircraft.data.n1Pct, gearPos: aircraft.gearPos, gearCmd: aircraft.gearDownCommanded, exterior: mesh.group.userData.visualSource ?? 'procedural', layout: COCKPIT_PROFILE.layout }),
   __ohGearCmd: (down: boolean) => { if (aircraft.P.gearRetractable) aircraft.gearDownCommanded = down },
   /** Speedbrake lever (types with a spoilers block): set 0..1 / read state. */
   __ohIls: () => ({ loaded: ilsLoaded, count: ilsCount }),

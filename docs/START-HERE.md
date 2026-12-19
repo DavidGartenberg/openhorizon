@@ -1,7 +1,7 @@
 # OpenHorizon: start a new session
 
-Last audited on **2026-11-25**, PR #9 follow-up source revision `09b3a6d` plus
-the local two-worker test-runner correction and handoff updates. Begin with the
+Last audited on **2026-11-26**, PR #9 follow-up source revision `09b3a6d` plus
+the local autopilot, autothrottle and test-runner follow-up. Begin with the
 dated working-tree and verification snapshot in [CURRENT-STATE.md](CURRENT-STATE.md).
 
 ## First five minutes

@@ -32,7 +32,7 @@ export interface AirlinerCfg {
   sweepDeg: number
   wingAreaM2?: number
   profile?: JetProfile
-  engines: { count: 2 | 3 | 4; mounted: 'wing' | 'tail' | 'overwing' }
+  engines: { count: 1 | 2 | 3 | 4; mounted: 'wing' | 'tail' | 'overwing' }
   tTail?: boolean
   winglet: JetProfile['winglet']
   hump?: '747' | 'a380' | 'none'
@@ -232,6 +232,16 @@ export function buildAirliner(cfg: AirlinerCfg): AircraftMesh {
         const pylon = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 12), BELLY)
         pylon.scale.set(engR * .17, engR * .55, engLen * .425)
         add(pylon, ex - engLen * .2, side * ey, wingDrop * .5)
+      }
+    } else if (cfg.engines.mounted === 'tail' && cfg.engines.count === 1) {
+      // One engine on the aft fuselage's top, on the centreline (Vision Jet class): built once, with the right side.
+      if (side === 1) {
+        const engLen = profile?.engineLength ?? R * 2.2
+        const engR = profile?.engineRadius ?? R * 0.45
+        const eng = buildTurbofan(engR, engLen, WHITE)
+        eng.userData.jetEngine = true
+        reverserSleeves.push(eng.userData.reverserSleeve as THREE.Mesh)
+        add(eng, -L * .27, 0, -R * 1.05)
       }
     } else if (cfg.engines.mounted === 'tail') {
       // tail-mounted pods (MD-80/CRJ class)
@@ -473,6 +483,6 @@ export function airlinerCfgFor(spec: {
     {x:-L*.028,y:track/2,z:depth},
   ]
   return { designator:spec.designator,lengthM:L,spanM:spec.spanM,wingAreaM2:spec.wingAreaM2,
-    fuseRadiusM:R,sweepDeg:profile.sweep,engines:{count:(spec.powerplant.count??2) as 2|3|4,mounted:profile.mount},
+    fuseRadiusM:R,sweepDeg:profile.sweep,engines:{count:(spec.powerplant.count??2) as 1|2|3|4,mounted:profile.mount},
     tTail:profile.tTail,winglet:profile.winglet,hump:profile.hump,gear,profile }
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { atGainsFor, makeAutothrottle, stepAutothrottle } from '../src/sim/autothrottle'
+import { atGainsFor, autothrottleModeForAp, makeAutothrottle, stepAutothrottle } from '../src/sim/autothrottle'
 import { makeAutopilotState, stepAutopilot, type AutopilotInputs } from '../src/sim/autopilot'
 import { Aircraft } from '../src/sim/aircraft'
 import { B738 } from '../src/sim/aircraft/b738'
@@ -36,7 +36,8 @@ export function levelOff(P: AircraftParams, kind: string, o: { altFt: number; kt
     if (capturedAt < 0 && ap.verticalMode === 'ALT') capturedAt = i
     ac.controls.pitch = ap.pitchCmd; ac.controls.roll = ap.rollCmd; ac.controls.yaw = ap.yawCmd; ac.controls.trim = ap.trimCommand
     const cmd = stepAutothrottle(at, DT, {
-      armSwitch: true, engageAirborne: true, iasKt: d.kias, targetKt: o.kt, verticalMode: o.mode === 'FLC' && ap.verticalMode !== 'ALT' ? 'FLC' : ap.verticalMode === 'ALT' ? 'ALT' : 'VS',
+      armSwitch: true, engageAirborne: true, iasKt: d.kias, targetKt: o.kt,
+      verticalMode: autothrottleModeForAp(ap.verticalMode, o.mode),
       pitchModeActive: true, altitudeFt: d.altitudeFt, selectedAltFt: bug, onGround: false, lever: ac.controls.throttle,
     })
     if (cmd !== null) ac.controls.throttle = cmd

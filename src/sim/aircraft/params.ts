@@ -23,6 +23,8 @@ export interface GearLeg {
 import type { JetParams } from '../turbofan'
 
 export interface AircraftParams {
+  /** Battery-electric propulsion: the motor burns no fuel (the battery itself is not modelled). */
+  electric?: boolean
   /** Turbofan powerplant (Phase 11e). Present = jet: the piston/prop path
    *  (torque, P-factor, RPM) is bypassed; thrust comes from turbofan.ts.
    *  Jet aircraft should also set pFactorK/swirlK/propwashTailFactor to 0. */

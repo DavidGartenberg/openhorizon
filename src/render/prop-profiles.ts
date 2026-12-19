@@ -64,4 +64,10 @@ export const PROP_PROFILES: Record<string,PropProfile> = {
  C130:p('Hercules',3.90,4.10,'high','normal',{windows:0,military:true,taper:.42,blades:4,color:0x788078}),
  AN2:p('Antonov biplane',1.93,2.40,'high','normal',{radial:true,biplane:true,taper:.91,windows:5,blades:4,color:0xb8bd91,biplaneControls:'an2-upper-aileron-upper-lower-flaps'}),
  AS21:{...sailplane,width:.78,height:.92,taper:.34,flapSystem:'none',airbrakes:true},DG80:{...sailplane,rollControl:'flaperon',flapSystem:'none',airbrakes:true,airbrakeTiers:2},LS8:{...sailplane,winglets:true,flapSystem:'none',airbrakes:true,airbrakeTiers:2},DISC:{...sailplane,winglets:true,flapSystem:'none',airbrakes:true},
+ // X-Plane install types (2026-11-26): the fallback before or without the installed model.
+ EVOT:p('Lancair composite turbine',1.28,1.40,'low','normal',{taper:.45,blades:4,windows:2}),
+ RV10:p("Van's kit four-seat",1.22,1.30,'low','normal',{taper:.95,windows:2}),
+ L5:{...bush,family:'Stinson liaison',width:.92,height:1.40,taper:.85,windows:3,color:0x7b8a5c,military:true},
+ ARLT:p('Ultralight tube-and-fabric',.60,.95,'high','normal',{struts:true,taper:.95,windows:0,blades:2,pusher:true,color:0xd9472b}),
+ ALIA:p('Electric pusher',1.40,1.60,'high','normal',{taper:.55,windows:3,blades:4,pusher:true,color:0xf2f2f2}),
 }
