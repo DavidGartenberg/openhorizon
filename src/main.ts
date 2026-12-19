@@ -1,10 +1,37 @@
 import { FixedTimestepLoop, type SimRate } from './sim/loop'
 import { Aircraft } from './sim/aircraft'
 import { WindModel } from './sim/wind'
+import { Environment, type EnvironmentEvent, type EnvironmentSnapshot } from './sim/environment'
+import { chooseFallbackSpawn, needsRepark } from './sim/spawn-fallback'
+import { safetyHazard } from './audio/safety-hazard'
+import { TeVario } from './sim/vario'
+import { VarioSound } from './audio/vario-sound'
+import { Trails, contrailStrength, vaporStrength } from './render/contrails'
+import { AdaptiveResolution } from './render/adaptive-resolution'
+import { FrameProfiler } from './render/frame-profiler'
+import { LOD, lodVisible } from './render/lod'
+import { helpText } from './ui/command-help'
+import { CABIN } from './render/cabin-737'
+import { Precipitation } from './render/precipitation'
+import { LightningScheduler } from './sim/weather/lightning'
+import { LightningBolt } from './render/lightning-bolt'
+import { TireSmoke } from './render/tire-smoke'
+import { touchdownSmoke } from './sim/touchdown'
+import { FlightEventLog, environmentDebrief } from './sim/flight-events'
+import { convectiveTurbulence, rotorTurbulence, effectiveTurbulence } from './sim/weather/turbulence-sources'
+import { wakeCaution, wtcFor, type RunwayUse, type Wtc } from './sim/atc/wake-caution'
+import { WINDSCREEN_WEATHER } from './render/windscreen'
+import { PAVEMENT_WETNESS } from './render/surface-materials'
+import { SurfaceWeatherState, precipIntensity } from './sim/weather/surface-state'
+import { precipitationFromWeather } from './sim/systems/airframe-ice'
 import { parseMetar } from './sim/weather/metar'
 import { blendWeather, type StationWeather, type BlendedWeather } from './sim/weather/weather'
 import { cloudSlabs, inCloudFactor, type CloudSlab } from './sim/weather/clouds-model'
 import { Clouds } from './render/clouds'
+import { CloudShadowMap } from './render/cloud-shadows'
+import { rainbowStrength } from './render/rainbow'
+import { haloStrength, auroraStrength } from './render/sky-optics'
+import { applyAirframeWeather, makeAirframeWeatherUniforms, stepAirframeSnow, stepAirframeWet } from './render/airframe-weather'
 import { NexradField } from './world/nexrad'
 import { CommsBus, isAudible, type Transmission } from './sim/atc/comms'
 import { AiPatternPilot } from './sim/traffic/ai-pilot'
@@ -74,7 +101,9 @@ import { kgToGal, TANK_CAPACITY_GAL } from './sim/systems/fuel'
 import { Input } from './input/input'
 import { EngineSound } from './audio/engine-sound'
 import { Hud } from './ui/hud'
-import { GraphicsPanel } from './ui/graphics-panel'
+import { GraphicsPanel, type RealismKey } from './ui/graphics-panel'
+import { MapAttribution } from './ui/map-attribution'
+import { IMAGERY_SOURCES, googleStyle, imageryBasePath, isGoogleSource, parseImagerySource, resolveImagerySource, viewBounds, type ImagerySource } from './world/imagery-source'
 import { LoadingPanel } from './ui/loading-panel'
 import { sunPosition } from './math/solar'
 import { WorldFrame, TileManager } from './world/tiles'
@@ -86,6 +115,8 @@ import { ControllerPanel } from './ui/controller-panel'
 import { ControllerRuntime } from './input/controller-runtime'
 import { armSpeedbrake, cycleSpeedbrake } from './input/speedbrake-control'
 import { createCaptainSystems, stepCaptainSystems, type CaptainSystemsInput } from './sim/captain-systems'
+import { deadSideOf } from './sim/systems/engine-out'
+import { metronomeStepS, rafIntervalMs } from './sim/frame-clock'
 import { makeFuelState, stepFuel, type FuelSelector, negativeGToleranceS } from './sim/systems/fuel'
 import { applyLoading, defaultLoading, loadingFromSnapshot, preferenceFor, setPreference, type LoadingSelection, type MassUnit } from './sim/loading'
 import { PitotStaticSystem } from './sim/systems/pitot'
@@ -146,7 +177,43 @@ const MMO_BY_TYPE: Record<string, number> = {
 }
 const sky = new SkyDome(scene)
 const ocean = new Ocean(scene, sky.radianceTexture)
+// Dynamic resolution (render/adaptive-resolution.ts) under the quality
+// setting's pixel-ratio cap: holds the frame-rate target by trading pixels.
+const adaptiveRes = new AdaptiveResolution()
+let pixelCap = Math.min(window.devicePixelRatio, 1.5)
+function applyPixelRatio(): void {
+  renderer.setPixelRatio(pixelCap * adaptiveRes.scale)
+  renderer.setSize(window.innerWidth, window.innerHeight)
+}
+let qualityMode: 'performance' | 'high' | 'ultra' = 'high'
+/** The terrain's tier: its lite program and coarser mesh detail under the
+ *  Performance preset, or once dynamic resolution has run out of room even
+ *  at its floor (render/adaptive-resolution.ts). */
+function applyTerrainTier(): void {
+  const lite = qualityMode === 'performance' || adaptiveRes.lite
+  tiles.setShaderQuality(!lite)
+  tiles.setLodTarget(lite ? 12 : 8)
+}
+try {
+  const fr = localStorage.getItem('oh-frame-rate')
+  if (fr === '0') adaptiveRes.enabled = false
+  else if (fr === '30') adaptiveRes.targetMs = 1000 / 30
+} catch { /* private mode */ }
+// Contrails / wingtip vapour ribbons and the ground's wetness + snow cover.
+const trails = new Trails(scene, sky.radianceTexture)
+const surfaceWx = new SurfaceWeatherState()
+const precipitation = new Precipitation(scene)
+const _camVel = new THREE.Vector3(), _airVel = new THREE.Vector3()
+const _lastCamPos = new THREE.Vector3()
+let lastPrecipAt = performance.now()
+let camVelValid = false
+// Touchdown tyre smoke (plan step 8) at the main wheels.
+const tireSmoke = new TireSmoke(scene)
+let smokeWasOnGround = true
+const _wheelL = new THREE.Vector3(), _wheelR = new THREE.Vector3()
 const clouds = new Clouds(scene)
+// Cloud shadows on the terrain: the visible masses' sun-projected footprints.
+const cloudShadows = new CloudShadowMap()
 const hud = new Hud()
 const loop = new FixedTimestepLoop(120)
 
@@ -156,6 +223,38 @@ const tiles = new TileManager(scene, frame, (s, n, w, e) => airports.runwaysInBo
 tiles.setSky(sky.radianceTexture)
 // Satellite imagery (13b) defaults ON; `IMAGERY OFF` persists across loads.
 try { if (localStorage.getItem('oh-imagery') === 'OFF') tiles.setImagery(false) } catch { /* private mode */ }
+
+// Photo/map layer draped on the terrain: USGS by default; the Google Maps
+// layers (satellite / hybrid roads+labels / map) exist when the companion
+// server has GOOGLE_MAPS_API_KEY. The choice survives reloads.
+let imagerySource: ImagerySource = 'usgs'
+let googleImageryAvailable = false
+let lastAttributionAt = -Infinity
+const mapAttribution = new MapAttribution()
+let onMapLayerChanged: ((src: ImagerySource, googleAvailable: boolean) => void) | null = null
+function applyImagerySource(wanted: ImagerySource, announce: boolean): void {
+  const src = resolveImagerySource(wanted, googleImageryAvailable)
+  imagerySource = src
+  tiles.setImageryBase(imageryBasePath(src))
+  try { localStorage.setItem('oh-imagery-source', src) } catch { /* private mode */ }
+  onMapLayerChanged?.(src, googleImageryAvailable)
+  lastAttributionAt = -Infinity
+  // Attribution is on screen whenever Google tiles can be.
+  mapAttribution.show(isGoogleSource(src) ? 'Map data ©Google' : null)
+  if (announce) {
+    toast(src !== wanted
+      ? 'GOOGLE MAP LAYERS NEED GOOGLE_MAPS_API_KEY ON THE SERVER — USING USGS SATELLITE'
+      : `MAP LAYER: ${IMAGERY_SOURCES.find((s) => s.id === src)!.label.toUpperCase()}`)
+  }
+}
+{
+  let stored: ImagerySource = 'usgs'
+  try { stored = parseImagerySource(localStorage.getItem('oh-imagery-source')) } catch { /* private mode */ }
+  fetch('/api/imagery-sources.json')
+    .then((r) => (r.ok ? r.json() : null))
+    .then((j: { google?: boolean } | null) => { googleImageryAvailable = !!j?.google; applyImagerySource(stored, false) })
+    .catch(() => applyImagerySource('usgs', false))
+}
 
 // ---- Phase 4: nav/airspace data loading. `NavaidsIndex`/`airspacesContaining`
 // are pure `/sim` modules (§4.1) that don't fetch themselves — this mirrors
@@ -241,7 +340,8 @@ aircraft.groundElevAt = (n, e) => {
   return airports.flattenElevation(tiles.elevationAt(ll.lat, ll.lon), ll.lat, ll.lon)
 }
 const mesh = FLEET_ACTIVE.build()
-void upgradePlayerAircraft(mesh, fleetKey)
+// The local model swaps in later: give it the airframe weather too.
+void upgradePlayerAircraft(mesh, fleetKey).then(() => { applyAirframeWeather(mesh.group, AIRFRAME_WEATHER, cockpit.group) })
 // N1: aircraft menu (M or N) — selection respawns via the FLY path.
 const planeMenu = new PlaneMenu((key) => {
   try { localStorage.setItem('oh-aircraft', key) } catch { /* private mode */ }
@@ -278,7 +378,18 @@ const COCKPIT_PROFILE = cockpitProfile(fleetKey, FLEET_ACTIVE.params, {
 const cockpitLayout = COCKPIT_PROFILE.layout
 const DECK_PROFILE = COCKPIT_PROFILE.deck
 const engineCount = DECK_PROFILE?.engines ?? COCKPIT_PROFILE.ga?.engines ?? 1
+// Exhausts and wingtips (swept jet wings carry their tips well aft).
+trails.setEmitters(Trails.layoutFor(FLEET_ACTIVE.params.spanM, engineCount, aircraft.P.jet ? 0.17 * FLEET_ACTIVE.params.spanM : 0))
 const cockpit = buildCockpit(mesh.group, COCKPIT_PROFILE, FLEET_ACTIVE.params.flapDetentsDeg, { speedbrake: !!FLEET_ACTIVE.params.spoilers })
+// Weather on the airframe (render/airframe-weather.ts): rime on the surfaces
+// facing the airflow, snow settling on a parked airplane, rain-wet paint.
+// Exterior only: the flight deck and cabin stay dry.
+const AIRFRAME_WEATHER = makeAirframeWeatherUniforms()
+applyAirframeWeather(mesh.group, AIRFRAME_WEATHER, cockpit.group)
+let airframeSnow = 0, airframeWet = 0
+/** __ohAirframeWx: fixed values for inspection (screenshots, QA). */
+let airframeWxOverride: { ice?: number; snow?: number; wet?: number } | null = null
+const _awQuat = new THREE.Quaternion()
 // Exteriors previously cast onto runways but never received their own
 // shadows. Light aircraft now get a tightly fitted shadow map as well.
 mesh.group.traverse(o => {
@@ -297,6 +408,240 @@ mesh.group.traverse(o => { if (o.userData.exteriorCabin) exteriorCabin.push(o) }
 const cockpitInteraction = new CockpitInteraction(camera)
 
 const wind = new WindModel()
+// Physics mods (sim/environment): thermals + ridge lift, microburst
+// windshear, wake turbulence, airframe ice, runway contamination and
+// structural limits — all inert in calm, clear, dry air with no traffic.
+const environment = new Environment(aircraft.P)
+const ENV_COVER: Record<string, number> = { FEW: 0.15, SCT: 0.35, BKN: 0.75, OVC: 1, VV: 1 }
+function envSurfaceTempC(): number | undefined {
+  if (!wxBlended) return undefined
+  return isa(wxBlended.stationElevFt * FT).temperatureK - 273.15 + wxBlended.isaTempOffsetC
+}
+/** Top of the deck rain falls from (m MSL): the highest broken-or-thicker
+ *  layer, else the highest layer; undefined with no cloud reported. */
+function rainTopMslM(): number | undefined {
+  const decks = wxSlabs.filter((s) => s.cover === 'BKN' || s.cover === 'OVC' || s.cover === 'VV')
+  const top = (decks.length ? decks : wxSlabs).reduce((m, s) => Math.max(m, s.topMslFt), -Infinity)
+  return Number.isFinite(top) ? top * FT : undefined
+}
+function stepEnvironment(dt: number): void {
+  const d = aircraft.data
+  const n = aircraft.posNed.x, e = aircraft.posNed.y
+  const elev = aircraft.groundElevAt?.(n, e) ?? 0
+  const altM = d.altitudeFt * FT
+  const events = environment.step({
+    timeS: loop.simTime, dt, n, e, altM, aglM: d.aglFt * FT, tasMs: d.ktas * KT,
+    headingRad: (d.headingDeg * Math.PI) / 180, trackRad: (d.trackDeg * Math.PI) / 180,
+    groundSpeedMs: d.groundSpeedKt * KT, onGround: d.onGround, loadFactorG: d.loadFactorG,
+    flapsDeg: aircraft.flapsDeg, rollRate: aircraft.rates.x,
+    oatC: isa(Math.max(altM, 0)).temperatureK - 273.15 + aircraft.isaTempOffsetC,
+    inCloud: inCloudFactor(wxSlabs, d.altitudeFt), weather: wxBlended?.weather ?? [],
+    rainTopM: rainTopMslM(),
+    surfaceTempC: envSurfaceTempC(), sunElevDeg: sky.elevationDeg,
+    cloudCover: wxSlabs.reduce((c, s) => Math.max(c, ENV_COVER[s.cover] ?? 0), 0),
+    overWater: Math.abs(elev) <= 0.2, groundElevAt: aircraft.groundElevAt,
+    windN: wind.steadyNorthMs, windE: wind.steadyEastMs, turbulenceRollGust: wind.rollGustRate,
+  }, aircraft.windNed, aircraft.env)
+  if (events.length) onEnvironmentEvents(events)
+  flightEvents.noteIce(environment.ice.thicknessMm)
+}
+/** One switch for each physics mod: commands, the Realism panel and saved
+ *  settings all go through here (plan step 14). */
+function setRealism(key: RealismKey, on: boolean, persist = true): void {
+  if (key === 'thermals') { environment.toggles.thermals = on; environment.toggles.ridge = on }
+  if (key === 'wake') environment.toggles.wake = on
+  if (key === 'icing') environment.toggles.icing = on
+  if (key === 'damage') environment.structure.failuresEnabled = on
+  if (key === 'contamination') environment.toggles.contamination = on
+  if (persist) try { localStorage.setItem(`oh-env-${key}`, on ? 'ON' : 'OFF') } catch { /* private mode */ }
+  onRealismChanged?.()
+}
+function realismState(): Record<RealismKey, boolean> {
+  return {
+    thermals: environment.toggles.thermals, wake: environment.toggles.wake, icing: environment.toggles.icing,
+    damage: environment.structure.failuresEnabled, contamination: environment.toggles.contamination,
+  }
+}
+let onRealismChanged: (() => void) | null = null
+// Persisted physics-mod switches.
+try {
+  for (const k of ['thermals', 'wake', 'icing', 'damage', 'contamination'] as RealismKey[]) {
+    if (localStorage.getItem(`oh-env-${k}`) === 'OFF') setRealism(k, false, false)
+  }
+} catch { /* private mode */ }
+// Turbulence sources beyond the gust spread (plan step 12): storms and lee
+// rotor, re-evaluated once a second from the weather and terrain upwind.
+let gustIntensity = 0
+let lastTurbulenceSimS = -Infinity
+function updateTurbulenceSources(): void {
+  if (loop.simTime - lastTurbulenceSimS < 1) return
+  lastTurbulenceSimS = loop.simTime
+  const n = aircraft.posNed.x, e = aircraft.posNed.y
+  const here = aircraft.groundElevAt?.(n, e) ?? 0
+  // Wind blows FROM upwind: sample the terrain 2–10 km into the wind.
+  const sp = wind.steadyMs
+  let relief = 0
+  if (sp > 1 && aircraft.groundElevAt) {
+    const un = -wind.steadyNorthMs / sp, ue = -wind.steadyEastMs / sp
+    for (const d of [2000, 5000, 10_000]) relief = Math.max(relief, aircraft.groundElevAt(n + un * d, e + ue * d) - here)
+  }
+  wind.intensity = effectiveTurbulence(gustIntensity,
+    convectiveTurbulence(wxBlended?.weather ?? [], lastHeavyCellDistM),
+    rotorTurbulence(sp, relief, aircraft.data.aglFt * FT))
+}
+
+// What the environment did to this flight, for the debrief (plan step 10).
+const flightEvents = new FlightEventLog()
+function onEnvironmentEvents(events: EnvironmentEvent[]): void {
+  for (const ev of events) {
+    toast(ev.text)
+    flightEvents.add(loop.simTime, ev.kind, ev.text)
+  }
+}
+/** Rough in-flight mass from span for wake strength (737 ≈ 70 t, 777 ≈ 330 t,
+ *  A380 ≈ 560 t, CRJ ≈ 18 t, light singles ≈ 1.1 t). */
+function wakeMassKg(spanM: number): number {
+  return spanM < 14 ? 1100 * (spanM / 11) ** 2 : 70_000 * (spanM / 35.8) ** 2.6
+}
+/** Feed airborne traffic into the wake field (rate-limited per target). */
+function feedWakeGenerators(): void {
+  if (!environment.toggles.wake) return
+  const t = loop.simTime
+  aiShips.forEach(({ pilot: p }, i) => {
+    if (p.onGround) return
+    const loc = frame.toLocal(p.plane.lat, p.plane.lon)
+    environment.wake.push({ id: `AI${i}`, n: loc.n, e: loc.e, altM: p.plane.altFt * FT, trackRad: (p.plane.headingDeg * Math.PI) / 180, speedMs: p.plane.gsKt * KT, massKg: 1100, spanM: 11 }, t)
+  })
+  for (const tg of liveTraffic.targets.values()) {
+    if (tg.gnd) continue
+    const loc = frame.toLocal(tg.lat, tg.lon)
+    if (Math.hypot(loc.n - aircraft.posNed.x, loc.e - aircraft.posNed.y) > 30_000) continue
+    const info = typeInfo(tg.t)
+    const span = archetypeFor(tg.t, info.desc, info.wtc).spanM
+    environment.wake.push({ id: tg.id, n: loc.n, e: loc.e, altM: tg.altFt * FT, trackRad: (tg.trkDeg * Math.PI) / 180, speedMs: tg.gsKt * KT, massKg: wakeMassKg(span), spanM: span }, t)
+  }
+}
+/** Weather shaders, once per frame: ground wetness / snow cover (terrain +
+ *  pavement), rain and frost on the windscreen, contrails and tip vapour. */
+let lastSurfaceWxSimS: number | null = null
+let lastCumulusSimS = -Infinity
+function nearestMetar(): ReturnType<typeof parseMetar> | undefined {
+  const id = wxBlended?.nearestStation
+  return id ? wxStations.find((s) => s.metar.station === id)?.metar : undefined
+}
+function updateWeatherEffects(dayness: number, sunDir: THREE.Vector3): void {
+  const d = aircraft.data
+  const weather = wxBlended?.weather ?? []
+  const simT = loop.simTime
+  const dtS = lastSurfaceWxSimS === null ? 0 : Math.min(Math.max(simT - lastSurfaceWxSimS, 0), 5)
+  lastSurfaceWxSimS = simT
+  surfaceWx.step(dtS, weather, envSurfaceTempC(), sky.elevationDeg)
+  tiles.setSurfaceWeather(surfaceWx.wetness, surfaceWx.snow)
+  PAVEMENT_WETNESS.value = Math.max(surfaceWx.wetness, surfaceWx.snow * 0.3)
+  // Precipitation reaches the windscreen below the cloud tops.
+  const altM = d.altitudeFt * FT
+  const air = isa(Math.max(altM, 0))
+  const oatC = air.temperatureK - 273.15 + aircraft.isaTempOffsetC
+  const precip = precipitationFromWeather(weather)
+  const k = precipIntensity(weather)
+  const topFt = wxSlabs.reduce((m, s) => Math.max(m, s.topMslFt), 0)
+  const inPrecip = precip !== 'none' && k > 0 && (topFt === 0 || d.altitudeFt < topFt + 500) ? k : 0
+  const inCloud = inCloudFactor(wxSlabs, d.altitudeFt)
+  const wetGlass = precip === 'snow' ? (oatC > -1 ? inPrecip * 0.6 : 0) : inPrecip
+  WINDSCREEN_WEATHER.uRain.value = Math.max(wetGlass, oatC > 0 ? inCloud * 0.25 : 0)
+  WINDSCREEN_WEATHER.uSpeed.value = d.ktas * KT
+  WINDSCREEN_WEATHER.uTime.value = simT
+  WINDSCREEN_WEATHER.uLight.value = 0.15 + 0.85 * dayness
+  // Heated windshields (jets, turboprops) stay clear; others frost with the airframe.
+  WINDSCREEN_WEATHER.uIce.value = environment.iceProtectionFitted ? 0 : Math.min(1, environment.ice.thicknessMm / 4)
+  // Falling rain / snow around the camera (plan step 6); wet snow falls as rain.
+  // The CAMERA's velocity (orbit / free cameras do not move with the
+  // airplane); a floating-origin rebase jump (> 400 m/s) is ignored.
+  const nowMs = performance.now()
+  const frameS = Math.max((nowMs - lastPrecipAt) / 1000, 1e-3)
+  if (camVelValid) {
+    _camVel.subVectors(camera.position, _lastCamPos).divideScalar(frameS)
+    if (_camVel.length() > 400) _camVel.set(0, 0, 0)
+  }
+  _lastCamPos.copy(camera.position)
+  camVelValid = true
+  _airVel.set(aircraft.windNed.y, -aircraft.windNed.z, -aircraft.windNed.x)
+  const kind = inPrecip <= 0 ? 'none' : precip === 'snow' && oatC <= 1.5 ? 'snow' : 'rain'
+  precipitation.update((nowMs - lastPrecipAt) / 1000, simT, camera, kind, inPrecip, _camVel, _airVel, 0.15 + 0.85 * dayness, cameraMode === 'cockpit', renderer.getPixelRatio(),
+    // The 737's open cabin: the B738 barrel (r 1.88 m, axis 0.6 m, ±19.7 m).
+    DECK_PROFILE?.cabin ? { group: mesh.group, radiusM: 1.9, axisY: 0.6, zMin: -19.8, zMax: 19.8 } : undefined)
+  lastPrecipAt = nowMs
+  // Landing-light beams scatter on precipitation, cloud and mist.
+  aircraftLights.setBeamWeather(inPrecip, Math.min(1, inCloud + (weather.some((w) => /FG|BR|HZ/.test(w)) ? 0.5 : 0)))
+  // Rainbow: rain in the air with the sun out (not behind an overcast) and
+  // low enough (< 42°) for the bow to stand above the horizon.
+  sky.setRainbow(rainbowStrength(kind === 'rain' ? inPrecip : 0, sky.elevationDeg, sky.directTransmission))
+  // 22° halo and sun dogs in thin cirrostratus; aurora on active nights at
+  // high latitude (render/sky-optics.ts).
+  sky.setHalo(haloStrength(wxSlabs, sky.elevationDeg, sky.directTransmission))
+  sky.setAurora(auroraStrength(frame.fromLocal(aircraft.posNed.x, aircraft.posNed.y).lat, new Date(baseDate.getTime() + (simT + scrubSeconds) * 1000)))
+  // The airframe's own weather, on sim time (a paused sim builds no snow).
+  airframeSnow = stepAirframeSnow(airframeSnow, dtS, kind === 'snow' ? inPrecip : 0, d.groundSpeedKt * KT, oatC)
+  airframeWet = stepAirframeWet(airframeWet, dtS, kind === 'rain' ? inPrecip : 0)
+  AIRFRAME_WEATHER.uAwSnow.value = airframeWxOverride?.snow ?? airframeSnow
+  AIRFRAME_WEATHER.uAwWet.value = airframeWxOverride?.wet ?? airframeWet
+  AIRFRAME_WEATHER.uAwIce.value = airframeWxOverride?.ice ?? Math.min(1, environment.ice.thicknessMm / 6)
+  // Body +x (the nose) is the mesh's −z.
+  AIRFRAME_WEATHER.uAwFwd.value.set(0, 0, -1).applyQuaternion(mesh.group.getWorldQuaternion(_awQuat))
+  // Tyre smoke on touchdown: emit at the main-wheel contact points.
+  const smoke = touchdownSmoke(smokeWasOnGround, d.onGround, d.groundSpeedKt * KT, -d.verticalSpeedFpm * 0.00508)
+  smokeWasOnGround = d.onGround
+  if (smoke > 0) {
+    const gl = aircraft.P.gear.mainL, gr = aircraft.P.gear.mainR
+    mesh.group.updateMatrixWorld()
+    _wheelL.set(gl.y, -gl.z, -gl.x).applyMatrix4(mesh.group.matrixWorld)
+    _wheelR.set(gr.y, -gr.z, -gr.x).applyMatrix4(mesh.group.matrixWorld)
+    tireSmoke.emit([_wheelL, _wheelR], smoke, nowMs)
+  }
+  tireSmoke.update(nowMs, camera, _airVel, 0.15 + 0.85 * dayness)
+  // Contrails: Schmidt–Appleman; long-lived near a cloud layer (moist air).
+  const powered = aircraft.engineRunning && (aircraft.P.jet ? true : d.rpm > 1500)
+  const contrail = powered && !d.onGround ? contrailStrength(oatC, air.pressurePa) : 0
+  const moist = inCloud > 0 || wxSlabs.some((s) => d.altitudeFt > s.baseMslFt - 3000 && d.altitudeFt < s.topMslFt + 3000)
+  trails.contrailLifeS = moist ? 150 : 25
+  trails.contrailSpacingM = Math.min(Math.max((d.ktas * KT * trails.contrailLifeS) / 190, 20), 250)
+  // Tip vapour: humid air (surface dewpoint spread, low down; or cloud) at high lift.
+  const m = nearestMetar()
+  const spread = m?.tempC !== undefined && m.dewpointC !== undefined && d.aglFt < 3000 ? m.tempC - m.dewpointC : 99
+  const v = Math.max(d.ktas * KT, 1)
+  const cl = (d.loadFactorG * aircraft.massKg * 9.80665) / (0.5 * air.densityKgM3 * v * v * aircraft.P.wingAreaM2)
+  const vapor = d.onGround || d.ktas < 40 ? 0 : vaporStrength(spread, inCloud, cl, d.loadFactorG)
+  trails.update(simT, mesh.group, camera, contrail, vapor, sunDir, dayness)
+  // Fair-weather cumulus capping the thermals (plan step 5), every 2 s.
+  if (simT - lastCumulusSimS > 2) {
+    lastCumulusSimS = simT
+    const surfaceSpread = m?.tempC !== undefined && m.dewpointC !== undefined ? m.tempC - m.dewpointC : 10
+    const cu = environment.cumulusAround(aircraft.posNed.x, aircraft.posNed.y, simT, surfaceSpread, wind.steadyNorthMs, wind.steadyEastMs)
+    clouds.setCumulus(cu.map((c) => {
+      const ground = aircraft.groundElevAt?.(c.n, c.e) ?? 0
+      return { x: c.e, y: ground + c.baseAglM + c.thicknessM / 2, z: -c.n, rx: c.radiusM, ry: c.thicknessM / 2, rz: c.radiusM * 0.9, seed: c.seed }
+    }), camera.position)
+  }
+}
+// Total-energy variometer with audio for sailplanes (plan step 4).
+const isGlider = aircraft.P.spoilers?.groundAutoDeploy === false
+const teVario = new TeVario()
+const varioSound = new VarioSound()
+varioSound.enabled = isGlider
+let lastVarioAt = performance.now()
+/** HUD suffix: runway state, ice, and lift/sink worth knowing about. */
+function environmentHud(): string {
+  const st = environment.status
+  const bits: string[] = []
+  if (st.runway !== 'dry') bits.push(`RWY ${st.runway.toUpperCase()}${st.hydroplaning ? ' HYDROPLANING' : ''}`)
+  if (st.iceMm >= 0.3) bits.push(`ICE ${st.iceMm.toFixed(1)}MM`)
+  if (st.rainMmH >= 20 && !aircraft.data.onGround) bits.push('HEAVY RAIN')
+  const lift = st.updraftMs + st.ridgeMs
+  if (Math.abs(lift) >= 0.5) bits.push(`${lift > 0 ? 'LIFT +' : 'SINK '}${lift.toFixed(1)} M/S`)
+  if (environment.structure.overstressed) bits.push('OVERSTRESSED')
+  if (isGlider && !aircraft.data.onGround) bits.unshift(`VARIO ${teVario.rateMs >= 0 ? '+' : ''}${teVario.rateMs.toFixed(1)} M/S`)
+  return bits.join(' · ')
+}
 const chase = new ChaseCamera(camera)
 // Chase camera terrain clamp: render x = east, z = south → NED n = −z, e = x.
 chase.setGroundProbe((x, z) => aircraft.groundElevAt?.(-z, x) ?? 0)
@@ -308,9 +653,16 @@ const cockpitCam = new CockpitCamera(camera)
 // Per-layout eyepoint (Slice 3): GA eye under the C172 cabin top;
 // transport eye above the re-seated 737/Airbus glareshield.
 if (DECK_PROFILE) {
-  // The deck scales about the airplane origin; the design eye scales with it.
-  const e = EYE_BY_LAYOUT.boeing737, k = DECK_PROFILE.scale
-  cockpitCam.setEyePoint({ x: e.x * k, y: e.y * k, up: e.up * k })
+  // The deck scales about the airplane origin; the design eye scales with it
+  // (and moves with the deck to the nose station where one is set).
+  const e = EYE_BY_LAYOUT.boeing737, k = DECK_PROFILE.scale, shift = DECK_PROFILE.noseStationM ?? 0
+  cockpitCam.setEyePoint({ x: e.x * k + shift, y: e.y * k, up: e.up * k })
+  // The 737-800 has a passenger cabin: allow turning all the way around,
+  // ending just aft of the cockpit-door bulkhead.
+  if (DECK_PROFILE.cabin) {
+    cockpitCam.setYawLimit(Math.PI)
+    cockpitCam.setAftEye({ x: CABIN.frontFwd - 0.18, y: 0, up: 1.2 * k })
+  }
 } else cockpitCam.setEye('ga')
 let cameraMode: 'chase' | 'orbit' | 'free' | 'cockpit' = 'chase'
 const DEFAULT_NEAR = camera.near // 0.5 m (scene.ts) — correct for exterior views
@@ -477,6 +829,7 @@ function resetSystemsState(): void {
   controllerRuntime.reset()
   keyboardReverse = hardwareReverseOwned = false
   aircraft.jetPowerFactor = 1
+  aircraft.engineDeadSide = 0
   failures.alternatorFailed = false
   failures.icingConditions = false
   failures.staticBlocked = false
@@ -551,10 +904,22 @@ function resetFlightSafety(): void {
   lastTcasDebug = { level: 'NONE', trackLevels: [] }
 }
 
+/** A glider holds a trimmed path on its airbrakes (trim's third unknown in
+ *  place of the throttle): open them to the solved position, lever and
+ *  panels alike, so the spawn flies the path it was trimmed for. */
+function setTrimAirbrake(airbrake: number): void {
+  if (!aircraft.P.spoilers || !(airbrake > 0)) return
+  aircraft.spoilerCmd = airbrake
+  aircraft.spoilerPos = airbrake
+  aircraft.spoilerArmed = false
+}
+
 function spawnAtAirport(ap: AirportData, rwyIdent?: string, onFinal = false): void {
   aircraft.crashed = false
   resetSystemsState()
   resetFlightSafety()
+  // A new flight: no ice, intact structure, no old wakes or microbursts.
+  environment.reset()
   // 9A: an airborne respawn used to LOG A LANDING — the teleport
   // discontinuity read as a touchdown and fabricated a logbook entry
   // (and challenge best). The recorder starts clean with the flight.
@@ -596,12 +961,13 @@ function spawnAtAirport(ap: AirportData, rwyIdent?: string, onFinal = false): vo
     const kcas = aircraft.P.pitotCal ? kcasFromKias(fin.kias, fin.flapsDeg, aircraft.P.pitotCal) : fin.kias
     const tas = kcas * KT * Math.sqrt(1.225 / isa(altM).densityKgM3)
     const gearCd = aircraft.P.gearRetractable ? aircraft.P.gearRetractable.dCdExtended : 0
-    const t = trim({ tasMs: tas, altM, massKg: aircraft.massKg, flapsDeg: fin.flapsDeg, gammaRad: -0.052, params: aircraft.P, extraCd: gearCd, isaTempOffsetC: aircraft.isaTempOffsetC })
+    const t = trim({ tasMs: tas, altM, massKg: aircraft.massKg, flapsDeg: fin.flapsDeg, gammaRad: -0.052, params: aircraft.P, extraCd: gearCd, isaTempOffsetC: aircraft.isaTempOffsetC, humidity: aircraft.humidity })
     if (aircraft.P.flaperons) { aircraft.spoilerCmd = 0; aircraft.spoilerPos = 0; aircraft.spoilerArmed = false }
     aircraft.resetFlaps(fin.flapsIndex)
     aircraft.gearDownCommanded = true
     aircraft.gearPos = 1
     aircraft.applyTrimState(tas, t.alphaRad, altM, hRad, t.gammaRad, t.elevatorRad, t.throttle, t.rpm)
+    setTrimAirbrake(t.airbrake)
     aircraft.posNed.x = n
     aircraft.posNed.y = e
   }
@@ -661,6 +1027,8 @@ interface Snapshot {
   flapsIndex: number; fuelKg: number; payloadKg: number
   fuelLeftKg?: number; fuelRightKg?: number
   simMs: number; onGround: boolean; spawn: string
+  /** Airframe condition: ice, overstress, wing failure, anti-ice (step 15). */
+  env?: EnvironmentSnapshot
 }
 
 let toastLine = ''
@@ -682,6 +1050,7 @@ function saveSnapshot(): void {
     // 9A: a ground save restores to where you ARE — spawnDesc is the
     // last spawn point, wrong after landing somewhere else.
     onGround: d.onGround, spawn: d.onGround ? (airports.near(ll.lat, ll.lon, 5000)[0]?.i ?? spawnDesc) : spawnDesc,
+    env: environment.snapshot(),
   }
   try {
     localStorage.setItem('oh-save', JSON.stringify(snap))
@@ -736,14 +1105,17 @@ function loadSnapshot(): boolean {
     const flapsDeg = aircraft.flapsDeg
     aircraft.fuelKg = snapshotLoading.leftKg + snapshotLoading.rightKg // before trim: mass affects the solve
     const tas = kcasFromKias(Math.max(snap.kias, 55), flapsDeg, aircraft.P.pitotCal) * KT * Math.sqrt(1.225 / isa(altM).densityKgM3)
-    const t = trim({ tasMs: tas, altM, massKg: aircraft.massKg, flapsDeg, gammaRad: 0, params: aircraft.P, isaTempOffsetC: aircraft.isaTempOffsetC })
+    const t = trim({ tasMs: tas, altM, massKg: aircraft.massKg, flapsDeg, gammaRad: 0, params: aircraft.P, isaTempOffsetC: aircraft.isaTempOffsetC, humidity: aircraft.humidity })
     aircraft.applyTrimState(tas, t.alphaRad, altM, (snap.hdgDeg * Math.PI) / 180, t.gammaRad, t.elevatorRad, t.throttle, t.rpm)
+    setTrimAirbrake(t.airbrake)
     parkingBrake = false
     spawnDesc = snap.spawn
     tiles.update(aircraft.posNed.x, aircraft.posNed.y)
     airports.updateVisuals(frame.anchor.lat, frame.anchor.lon)
   }
   applyLoading(snapshotLoading, FLEET_ACTIVE.params, aircraft, fuelState, true)
+  // The airframe's condition comes back with it (the spawn above reset it).
+  environment.restore(snap.env)
   scrubSeconds = (snap.simMs - baseDate.getTime()) / 1000 - loop.simTime
   toast(`LOADED — ${snap.spawn || 'airborne'} ${Math.round(snap.altFt)} ft`)
   return true
@@ -802,6 +1174,44 @@ function handleSearch(query: string): void {
     tiles.setImagery(on)
     try { localStorage.setItem('oh-imagery', parts[1]) } catch { /* private mode */ }
     toast(`SATELLITE IMAGERY ${parts[1]}${on ? '' : ' — stylized terrain'}`)
+    return
+  }
+  // Physics mods: MICROBURST spawns one ahead; THERMALS / WAKE / ICING /
+  // DAMAGE ON|OFF toggle the models; ENV reports their state.
+  if (parts[0] === 'MICROBURST') {
+    const d = aircraft.data
+    environment.spawnMicroburstAhead(aircraft.posNed.x, aircraft.posNed.y, (d.trackDeg * Math.PI) / 180, loop.simTime, Number(parts[1]) > 0 ? Number(parts[1]) * 1852 : 3000)
+    toast(`MICROBURST ${((Number(parts[1]) > 0 ? Number(parts[1]) * 1852 : 3000) / 1852).toFixed(1)} NM AHEAD`)
+    return
+  }
+  if ((parts[0] === 'THERMALS' || parts[0] === 'WAKE' || parts[0] === 'ICING' || parts[0] === 'DAMAGE' || parts[0] === 'CONTAMINATION') && (parts[1] === 'ON' || parts[1] === 'OFF')) {
+    setRealism(parts[0].toLowerCase() as RealismKey, parts[1] === 'ON')
+    toast(`${parts[0]} ${parts[1]}`)
+    return
+  }
+  if (parts[0] === 'ANTI-ICE' && (parts[1] === 'ON' || parts[1] === 'OFF' || parts[1] === 'AUTO')) {
+    if (!environment.iceProtectionFitted) { toast('NO ICE PROTECTION FITTED'); return }
+    environment.antiIce = parts[1].toLowerCase() as 'on' | 'off' | 'auto'
+    toast(`ANTI-ICE ${parts[1]}`)
+    return
+  }
+  if (parts[0] === 'HELP') {
+    helpOverlay.textContent = helpText()
+    helpOverlay.style.display = helpOverlay.style.display === 'none' ? 'block' : 'none'
+    return
+  }
+  if (parts[0] === 'PERF') {
+    perfOverlay.style.display = perfOverlay.style.display === 'none' ? 'block' : 'none'
+    return
+  }
+  if (parts[0] === 'ENV') {
+    const st = environment.status
+    toast(`CONVECTION ${(st.convection * 100).toFixed(0)}% · LIFT ${(st.updraftMs + st.ridgeMs).toFixed(1)} M/S · ICE ${st.iceMm.toFixed(1)}MM · RWY ${st.runway.toUpperCase()} · MAX ${environment.structure.maxG.toFixed(1)}G`)
+    return
+  }
+  // IMAGERY USGS | GOOGLE | HYBRID | MAP | GOOGLE SATELLITE: pick the layer.
+  if (parts[0] === 'IMAGERY' && parts.length > 1) {
+    applyImagerySource(parseImagerySource(parts.slice(1).join(' ')), true)
     return
   }
   if (parts[0] === 'REPLAY') {
@@ -1089,6 +1499,7 @@ function handleDiscreteKeys(): void {
     const ap = airports.find(parts[0] || 'KHAF')
     if (ap) spawnAtAirport(ap, parts[1])
     aircraft.crashed = false
+    environment.reset()
     c.throttle = 0
     c.trim = 0
     aircraft.resetFlaps()
@@ -1375,6 +1786,36 @@ function updateLiveWeather(lat: number, lon: number, now: number): void {
 
 // ---- ATC (Phase 6c): nearest towered field wired to the real radios ----
 const CALLSIGN = 'Skyhawk 123AB'
+// Wake cautions (plan step 13): recent runway uses by heavier traffic.
+const OWN_WTC: Wtc = wtcFor(FLEET_ACTIVE.params.mtowKg, FLEET_ACTIVE.params.spanM)
+let runwayUses: RunwayUse[] = []
+const aiPhaseSeen = new Map<number, string>()
+const liveGndSeen = new Map<string, boolean>()
+function noteRunwayUse(u: RunwayUse): void {
+  runwayUses = [...runwayUses.filter((x) => u.atSimS - x.atSimS < 300), u].slice(-12)
+}
+/** AI landings/departures and live targets touching down / lifting off near the field. */
+function trackRunwayUses(): void {
+  if (!activeAtc) return
+  aiShips.forEach(({ pilot: p }, i) => {
+    const prev = aiPhaseSeen.get(i)
+    if (prev !== p.phase) {
+      if (p.phase === 'landed') noteRunwayUse({ wtc: 'L', kind: 'arrival', atSimS: loop.simTime })
+      if (prev === 'holdShort' && p.phase === 'pattern') noteRunwayUse({ wtc: 'L', kind: 'departure', atSimS: loop.simTime })
+      aiPhaseSeen.set(i, p.phase)
+    }
+  })
+  for (const tg of liveTraffic.targets.values()) {
+    const prev = liveGndSeen.get(tg.id)
+    liveGndSeen.set(tg.id, tg.gnd)
+    if (prev === undefined || prev === tg.gnd) continue
+    if (distanceM(activeAtc.ll, { lat: tg.lat, lon: tg.lon }) > 5000) continue
+    const info = typeInfo(tg.t)
+    const span = archetypeFor(tg.t, info.desc, info.wtc).spanM
+    const wtc: Wtc = info.wtc === 'J' || info.wtc === 'H' || info.wtc === 'M' || info.wtc === 'L' ? info.wtc : wtcFor(wakeMassKg(span), span)
+    noteRunwayUse({ wtc, kind: tg.gnd ? 'arrival' : 'departure', atSimS: loop.simTime, typeName: info.name || undefined })
+  }
+}
 const comms = new CommsBus()
 let atcFreqs: Record<string, Array<{ t: string; f: number; d: string }>> = {}
 fetch('/api/frequencies.json')
@@ -1427,6 +1868,8 @@ let debriefUntil = 0
 interface LogEntry {
   date: string; from: string; to: string; durationMin: number
   touchdownFpm: number; grade: string
+  /** Environment events this flight (overstress, windshear, icing, …). */
+  events?: string[]
 }
 let logbook: LogEntry[] = []
 try {
@@ -1476,6 +1919,8 @@ function updateRecorder(ll: { lat: number; lon: number }): void {
     // nearest TOWERED airport and logged 'KSFO' for a KHAF departure).
     flightFrom = airports.near(ll.lat, ll.lon, 5000)[0]?.i ?? spawnDesc.split(' ')[0] ?? '?'
     debriefLine = ''
+    flightEvents.reset()
+    environment.structure.resetExtremes()
   }
   if (!lastOnGround && d.onGround && flightStartSimS !== null && !aircraft.crashed) {
     const near = nearestRunwayRef(ll.lat, ll.lon, aircraft.data.headingDeg)
@@ -1487,10 +1932,13 @@ function updateRecorder(ll: { lat: number; lon: number }): void {
         debriefLine =
           `LANDED ${near.icao}: ${Math.round(-a.touchdownVsFpm)} fpm (${a.grade}) · ` +
           `${Math.round(a.pastThresholdM)} m past thr · ${side}${Math.abs(a.centerlineOffsetM).toFixed(0)} m of CL`
+        const envClause = environmentDebrief(flightEvents, environment.structure.maxG, environment.structure.minG)
+        if (envClause) debriefLine += ` · ${envClause}`
         logbook.push({
           date: new Date().toISOString().slice(0, 10), from: flightFrom, to: near.icao,
           durationMin: Math.max(Math.round((loop.simTime - flightStartSimS) / 60), 1),
           touchdownFpm: Math.round(a.touchdownVsFpm), grade: a.grade,
+          ...(flightEvents.kinds().length ? { events: flightEvents.kinds() } : {}),
         })
         if (challengeActive) {
           const score = challengeScore(a)
@@ -1670,12 +2118,14 @@ function updateSafety(now: number): void {
   })
   safetySpeech.setMuted(engineSound.muted)
   safetySpeech.update(now,
-    tw.level !== 'NONE' && tw.aural ? { text: tw.aural, priority: tw.level === 'WARNING' ? 4 : 2 } : undefined,
+    safetyHazard(environment.status.windshear, tw),
     tc.aural && !tc.clearedRa ? { text: tc.aural, priority: tc.level === 'RA' ? 3 : 2 } : undefined,
     tw.callout && tw.newAural ? tw.aural : tc.clearedRa ? tc.aural : undefined,
   )
 
   const parts: string[] = []
+  if (environment.status.windshear) parts.push('⚠ WINDSHEAR')
+  if (environment.structure.wingFailure !== 0) parts.push('⚠ STRUCTURAL FAILURE')
   if (tc.level === 'TA' || tc.level === 'RA') parts.push(`⚠ ${tc.advisory}`)
   if (tw.level !== 'NONE' && tw.aural) parts.push(`${tw.level === 'WARNING' ? '⛰' : '△'} ${tw.aural}`)
   if (performance.now() < safetyAudioFailureUntil) parts.push(safetyAudioFailure)
@@ -1712,6 +2162,7 @@ function cancelAtcTimers(): void {
 /** Remove + dispose the AI pattern ships (9A: three removal sites
  *  leaked every ship's merged geometry on facility change). */
 function disposeAiShips(): void {
+  aiPhaseSeen.clear() // new ships reuse indices: forget the old phases
   for (const s of aiShips) {
     scene.remove(s.mesh.group)
     s.mesh.group.traverse((o) => {
@@ -1966,6 +2417,7 @@ function scanAtc(lat: number, lon: number, now: number): void {
           runwayLengthM: actRw
             ? distanceM({ lat: actRw.la1, lon: actRw.lo1 }, { lat: actRw.la2, lon: actRw.lo2 })
             : undefined,
+          wakeCautionFor: (cs, t) => (cs === CALLSIGN ? wakeCaution(OWN_WTC, runwayUses, t) : null),
         }),
         ground: new GroundController({ facility: `${name} Ground`, freqMhz: gndF, activeRunway: atis.activeRunway }),
         approach: new ApproachController({
@@ -2119,7 +2571,6 @@ function renderAtcMenu(): void {
 const nexrad = new NexradField()
 let nexradMfdCells: Array<{ dNorthM: number; dEastM: number; intensity: 1 | 2 | 3 }> = []
 let lastRadarCellsAt = -Infinity
-let nextLightningAt = 0
 let appliedWxVisM = 45 * 1609
 const lightningFlash = document.createElement('div')
 lightningFlash.style.cssText =
@@ -2129,23 +2580,31 @@ document.body.appendChild(lightningFlash)
 /** Low rumble via WebAudio, delayed by distance at the call site. No sample
  *  assets — synthesized noise burst (full sound design is Phase 9 §16). */
 let thunderCtx: AudioContext | null = null
-function thunder(): void {
+/** Thunder for a strike `distanceM` away: close strikes crack and rumble,
+ *  far ones only rumble, low and long (air absorbs the highs). */
+function thunder(distanceM = 8000): void {
   try {
     thunderCtx ??= new AudioContext()
-    const len = 1.8
+    const near = Math.max(0, Math.min(1, 1 - distanceM / 6000))
+    const len = 1.6 + 2.2 * (1 - near)
     const buf = thunderCtx.createBuffer(1, thunderCtx.sampleRate * len, thunderCtx.sampleRate)
     const ch = buf.getChannelData(0)
+    let rumble = 0
     for (let i = 0; i < ch.length; i++) {
       const t = i / ch.length
-      ch[i] = (Math.random() * 2 - 1) * Math.exp(-3.2 * t) * (1 - Math.exp(-50 * t))
+      // Rolling: a few swells as echoes arrive from along the channel.
+      const swell = 0.6 + 0.4 * Math.sin(t * 9 + Math.sin(t * 23) * 2)
+      rumble += ((Math.random() * 2 - 1) - rumble) * 0.08
+      const crack = near * (Math.random() * 2 - 1) * Math.exp(-40 * t)
+      ch[i] = (rumble * 3 * swell * Math.exp(-2.4 * t) + crack) * (1 - Math.exp(-60 * t))
     }
     const src = thunderCtx.createBufferSource()
     src.buffer = buf
     const lp = thunderCtx.createBiquadFilter()
     lp.type = 'lowpass'
-    lp.frequency.value = 200
+    lp.frequency.value = 160 + 900 * near
     const gain = thunderCtx.createGain()
-    gain.gain.value = 0.45
+    gain.gain.value = 0.25 + 0.3 * near
     src.connect(lp)
     lp.connect(gain)
     gain.connect(thunderCtx.destination)
@@ -2171,14 +2630,28 @@ function updateRadar(lat: number, lon: number, now: number): void {
   const here = nexrad.intensityAt(lat, lon)
   const radarVisM = here > 0 ? [0, 5, 2.5, 1][here]! * 1609 : Infinity
   tiles.setVisibilityM(Math.min(appliedWxVisM, radarVisM))
-  // Lightning near heavy cells: flash now, thunder delayed by distance.
-  const heavyDistM = nexrad.nearestHeavyM(lat, lon, 25_000)
-  if (heavyDistM !== null && now >= nextLightningAt) {
-    nextLightningAt = now + 5000 + Math.random() * 12_000
-    lightningFlash.style.opacity = '0.8'
-    setTimeout(() => (lightningFlash.style.opacity = '0'), 110)
-    setTimeout(thunder, (heavyDistM / 340) * 1000)
-  }
+  lastHeavyCellDistM = nexrad.nearestHeavyM(lat, lon, 25_000)
+}
+
+// Lightning (plan step 7): reported thunderstorms or heavy radar cells drive
+// a Poisson strike schedule; each strike draws a 3D bolt at its ground point,
+// flashes the view by distance and sends distance-shaped thunder at 343 m/s.
+const lightning = new LightningScheduler()
+const bolt = new LightningBolt(scene)
+let lastHeavyCellDistM: number | null = null
+function updateLightning(now: number): void {
+  bolt.update(now)
+  const strike = lightning.step(loop.simTime, { weather: wxBlended?.weather ?? [], heavyCellDistM: lastHeavyCellDistM })
+  if (!strike) return
+  const n = aircraft.posNed.x + Math.cos(strike.bearingRad) * strike.distanceM
+  const e = aircraft.posNed.y + Math.sin(strike.bearingRad) * strike.distanceM
+  const ground = aircraft.groundElevAt?.(n, e) ?? 0
+  const baseM = (wxSlabs[0]?.baseMslFt ?? 4000) * FT
+  bolt.strike(e, ground, -n, Math.max(baseM - ground, 600), now)
+  const k = Math.max(0.15, Math.min(0.85, 1.4 - strike.distanceM / 8000))
+  lightningFlash.style.opacity = String(k)
+  setTimeout(() => (lightningFlash.style.opacity = '0'), 110)
+  setTimeout(() => thunder(strike.distanceM), strike.thunderDelayS * 1000)
 }
 
 function applyBlendedWeather(b: BlendedWeather | null): void {
@@ -2190,17 +2663,23 @@ function applyBlendedWeather(b: BlendedWeather | null): void {
     wxDesc = ''
     wxSlabs = []
     aircraft.isaTempOffsetC = 0
+    aircraft.humidity = null
     qnhInHg = 29.92
     wind.setSteady(0, 0)
     wind.intensity = 0
+    gustIntensity = 0
     appliedWxVisM = 45 * 1609
     tiles.setVisibilityM(appliedWxVisM)
     return
   }
   wxSlabs = cloudSlabs(b.clouds, b.stationElevFt)
   wind.setSteady(b.windDirDeg, b.windKt, b.gustKt)
-  wind.intensity = Math.min(Math.max((b.gustKt - b.windKt) / 8, 0), 2)
+  gustIntensity = Math.min(Math.max((b.gustKt - b.windKt) / 8, 0), 2)
+  wind.intensity = gustIntensity
   aircraft.isaTempOffsetC = b.isaTempOffsetC
+  // Humid air (weather/humidity.ts): the nearest report's dew point.
+  const dewC = nearestMetar()?.dewpointC
+  aircraft.humidity = dewC === undefined ? null : { dewPointC: dewC, stationPressurePa: isa(b.stationElevFt * FT).pressurePa }
   qnhInHg = b.qnhInHg
   appliedWxVisM = (b.visibilitySm >= 10 ? 45 : b.visibilitySm) * 1609
   tiles.setVisibilityM(appliedWxVisM)
@@ -2224,6 +2703,9 @@ function rebaseIfNeeded(): void {
   worldShift.e += e
   worldShift.n += n
   clouds.onRebase()
+  environment.onRebase(n, e)
+  trails.onRebase(-e, n)
+  lastCumulusSimS = -Infinity
 }
 
 /** Verification-only wings-leveler/coordinator (mirrors the headless test
@@ -2494,11 +2976,23 @@ function update737Deck(d: typeof aircraft.data, nav: ReturnType<typeof computeTu
   })
 }
 
+// Per-section main-thread timing (plan step 16): __ohProfile() and PERF.
+const profiler = new FrameProfiler()
+const perfOverlay = document.createElement('pre')
+perfOverlay.style.cssText = 'position:fixed;right:12px;top:200px;z-index:25;margin:0;padding:8px 10px;font:11px/1.4 ui-monospace,monospace;color:#d6e4ea;background:rgba(10,16,22,.82);border-radius:8px;pointer-events:none;display:none'
+document.body.appendChild(perfOverlay)
+let lastPerfOverlayAt = 0
+// HELP (plan step 18): the command list.
+const helpOverlay = document.createElement('pre')
+helpOverlay.style.cssText = 'position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:40;margin:0;padding:14px 18px;font:12px/1.5 ui-monospace,monospace;color:#e6edf0;background:rgba(10,16,22,.94);border:1px solid #ffffff26;border-radius:10px;pointer-events:none;display:none;max-width:92vw;white-space:pre-wrap'
+document.body.appendChild(helpOverlay)
 function advanceFrame(elapsed: number, now: number): void {
   const perfT0 = performance.now()
+  profiler.start(perfT0)
   updateControllers()
   handleDiscreteKeys()
   pollControls(elapsed)
+  profiler.mark('input')
   voicePtt?.checkContext()
   voicePtt?.poll('gamepad', physicalPttState())
   if (ctlOverride) Object.assign(aircraft.controls, ctlOverride)
@@ -2546,11 +3040,19 @@ function advanceFrame(elapsed: number, now: number): void {
         { source: 'GPS', deflectionFraction: -gpsCdi.deflectionFraction }
       : undefined
 
+  // Boundary-layer wind profile: open water is far smoother than land.
+  {
+    const ge = aircraft.groundElevAt?.(aircraft.posNed.x, aircraft.posNed.y) ?? 1
+    wind.setSurface(ge <= 0.2 ? 0.0002 : 0.03, frame.anchor.lat)
+  }
   let remaining = elapsed
   while (remaining > 1e-6) {
     const chunk = Math.min(remaining, 0.25)
     loop.advance(chunk, (dt) => {
+      wind.setFlightState(aircraft.data.aglFt * FT, aircraft.data.ktas * KT, aircraft.P.spanM, aircraft.data.onGround)
       wind.step(dt, aircraft.windNed)
+      stepEnvironment(dt)
+      if (isGlider) teVario.step(dt, aircraft.data.altitudeFt * FT, aircraft.data.ktas * KT)
 
       stepAutopilot(apState, dt, {
         iasKt: aircraft.data.kias,
@@ -2658,7 +3160,11 @@ function advanceFrame(elapsed: number, now: number): void {
         onGround:aircraft.data.onGround,groundSpeedKt:aircraft.data.groundSpeedKt,
         throttle:aircraft.controls.throttle,manualBrake:pilotBrake,...captainCommands,
       },dt)
-      if(aircraft.P.jet){aircraft.jetPowerFactor=captainSystems.enginePowerFraction;aircraft.engineRunning=captainSystems.enginePowerFraction>0}
+      if(aircraft.P.jet){
+        aircraft.jetPowerFactor=captainSystems.enginePowerFraction
+        aircraft.engineRunning=captainSystems.enginePowerFraction>0
+        aircraft.engineDeadSide=deadSideOf(captainSystems.engine1Running,captainSystems.engine2Running)
+      }
       stepEngineStart(engineStartState, dt, {
         masterBattery: systemsControls.masterBattery,
         starterEngaged: systemsControls.starterEngaged,
@@ -2701,11 +3207,32 @@ function advanceFrame(elapsed: number, now: number): void {
     remaining -= chunk
   }
 
+  profiler.mark('physics')
   rebaseIfNeeded()
   const pos = aircraft.posNed
   const ll = frame.fromLocal(pos.x, pos.y)
   tiles.update(pos.x, pos.y)
   tiles.updateDetail(pos.x, pos.y, aircraft.data.aglFt*FT, now)
+  feedWakeGenerators()
+  updateTurbulenceSources()
+  trackRunwayUses()
+  profiler.mark('tiles+env')
+  if (isGlider) {
+    if (engineSound.unlocked) varioSound.unlock()
+    varioSound.muted = engineSound.muted
+    varioSound.update(Math.min((now - lastVarioAt) / 1000, 0.1), aircraft.data.onGround ? 0 : teVario.rateMs)
+    lastVarioAt = now
+  }
+  // Google layers: refresh the required attribution for the area in view.
+  const gStyle = googleStyle(imagerySource)
+  if (gStyle && now - lastAttributionAt > 30_000) {
+    lastAttributionAt = now
+    const bb = viewBounds(ll.lat, ll.lon)
+    fetch(`/api/gmaps-attribution.json?style=${gStyle}&zoom=13&north=${bb.north.toFixed(3)}&south=${bb.south.toFixed(3)}&east=${bb.east.toFixed(3)}&west=${bb.west.toFixed(3)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j: { copyright?: string } | null) => { if (googleStyle(imagerySource)) mapAttribution.show(j?.copyright || 'Map data ©Google') })
+      .catch(() => { if (googleStyle(imagerySource)) mapAttribution.show('Map data ©Google') })
+  }
   if (now - lastVisualUpdate > 2000) {
     lastVisualUpdate = now
     airports.updateVisuals(ll.lat, ll.lon)
@@ -2729,6 +3256,7 @@ function advanceFrame(elapsed: number, now: number): void {
   scanAtc(ll.lat, ll.lon, now)
   updateSafety(now)
   updateRecorder(ll)
+  profiler.mark('world')
   if (atcMenuOpen) renderAtcMenu()
   for (const { pilot: p, mesh: m } of aiShips) {
     // 15c: AI steps with SIM dt — wall-dt made time-accel leave the
@@ -2745,7 +3273,9 @@ function advanceFrame(elapsed: number, now: number): void {
     m.group.position.set(lp.e, p.plane.altFt * 0.3048, -lp.n)
     m.group.rotation.order = 'YXZ'
     m.group.rotation.y = (-p.plane.headingDeg * Math.PI) / 180
-    updateProp(m, p.phase === 'pattern' ? 2400 : 800, elapsed)
+    // Distance LOD (plan step 17): a pattern single far away is a speck.
+    m.group.visible = lodVisible(m.group.visible, Math.hypot(m.group.position.x - camera.position.x, m.group.position.z - camera.position.z), LOD.aiShip)
+    if (m.group.visible) updateProp(m, p.phase === 'pattern' ? 2400 : 800, elapsed)
   }
 
   // Phase 4 Task 5 wiring: in-airspace detection, once per rendered frame
@@ -2909,6 +3439,19 @@ function advanceFrame(elapsed: number, now: number): void {
   if (failures.alternatorFailed) annunciations.push('ALTERNATOR FAIL')
   if (fuelState.lowFuelFlag) annunciations.push('FUEL LOW')
   if (!fuelState.fuelFlowing) annunciations.push('FUEL STARV')
+  // Ice (plan step 11): unprotected airframes carry it; protected ones show
+  // their anti-ice state while in icing conditions.
+  if (!environment.iceProtectionFitted && environment.ice.thicknessMm >= 0.5) annunciations.push('AIRFRAME ICE')
+  if (environment.iceProtectionFitted && environment.status.icingConditions) {
+    annunciations.push(environment.antiIce === 'off' ? 'ANTI-ICE OFF' : 'WING ANTI-ICE ON')
+  }
+  // Hot wheel brakes (systems/brakes.ts): a caution as they near their fade
+  // onset; they are fading once the friction multiplier drops below 1.
+  {
+    const b = aircraft.brakes, onset = b.spec.fadeC[0]
+    if (Math.min(b.fade[0], b.fade[1]) < 0.999) annunciations.push('BRAKES FADING')
+    else if (b.maxTempC > onset - 60) annunciations.push('BRAKES HOT')
+  }
   // GA panels (piston / turboprop / glider) wear the Boeing display skin:
   // the PFD, the MAP page and the engine strip use the 737 formats inside
   // the G1000 panel's canvases (boeing-ga-displays.ts). Cockpit view only.
@@ -3016,6 +3559,7 @@ function advanceFrame(elapsed: number, now: number): void {
 
   if (cockpit.deck737 && cameraMode === 'cockpit') update737Deck(d, tunedNav, ll, pitotReadings.iasKt, indicatedAltitudeFt(pitotReadings.altFt, baroSetInHg, qnhInHg), pitotReadings.vsiFpm)
   const simDate = new Date(baseDate.getTime() + (loop.simTime + scrubSeconds) * 1000)
+  profiler.mark('aircraft+cockpit')
   sky.setShadowTarget(mesh.group.position)
   shadowCatcher.update(
     mesh.group.position.x,
@@ -3037,12 +3581,21 @@ function advanceFrame(elapsed: number, now: number): void {
   tiles.setWorldOffset(worldShift.e, worldShift.n)
   tiles.setLight(sunDir, dayness, lowSunT * lowSunT * (3 - 2 * lowSunT), sky.directTransmission)
   clouds.update(wxSlabs, camera.position, worldShift.e, worldShift.n, dayness, sunDir, dusk)
+  {
+    // Ground height under the camera sets where the footprints land.
+    const groundY = aircraft.groundElevAt?.(aircraft.posNed.x, aircraft.posNed.y) ?? 0
+    cloudShadows.update(clouds, camera.position, groundY, sunDir)
+    tiles.setCloudShadows(cloudShadows.texture, cloudShadows.rect, cloudShadows.active * dayness)
+  }
   // 13c night lights: airport layer + aircraft exterior lights.
   const night = Math.min(Math.max(1 - dayness * 1.6, 0), 1)
   airports.updateNight(loop.simTime, night)
+  updateWeatherEffects(dayness, sunDir)
+  updateLightning(performance.now())
   airports.updateServices(loop.simTime, camera.position.x, camera.position.z)
   // 13d PAPI: colored from the camera's real elevation angle each frame.
   airports.updatePapi(camera.position.x, camera.position.y, camera.position.z)
+  airports.updateLod(camera.position.x, camera.position.z) // plan step 17
   // Jets: the electrical model is piston-only (bus reads 0 V), which
   // silently killed every exterior light on the 737/airliners — found by
   // the user. Until a jet electrical model exists, jets count as powered
@@ -3062,7 +3615,11 @@ function advanceFrame(elapsed: number, now: number): void {
   cloudFog.color.setHex(dayness > 0.4 ? 0xc8ccd2 : 0x14161a)
   tiles.setCloudFog(cloudFog)
   ocean.setCloudFog(cloudFog)
+  // Terrain mesh level of detail for this view and render size
+  // (world/terrain-lod.ts): distant tiles stop drawing sub-pixel triangles.
+  tiles.updateLod(camera.position, (renderer.domElement.height * camera.zoom) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)))
 
+  profiler.mark('scene')
   hud.update(
     {
       simDate,
@@ -3077,7 +3634,7 @@ function advanceFrame(elapsed: number, now: number): void {
       trimPct: aircraft.controls.trim,
       cameraMode,
       tilesReady: tiles.readyCount,
-      wx: wxDesc || undefined,
+      wx: [wxDesc, environmentHud()].filter(Boolean).join(' · ') || undefined,
       // Safety strict priority (9A): a live TCAS/TAWS line must never be
       // blanked by a gear/spoiler toast; the debrief line expires instead
       // of squatting the slot forever.
@@ -3099,7 +3656,13 @@ function advanceFrame(elapsed: number, now: number): void {
     loop.ticks,
   )
 
+  profiler.mark('hud')
   renderer.render(scene, camera)
+  profiler.mark('render')
+  if (perfOverlay.style.display !== 'none' && now - lastPerfOverlayAt > 500) {
+    lastPerfOverlayAt = now
+    perfOverlay.textContent = `${profiler.totalMs().toFixed(1)} ms main thread\n` + profiler.report().map((r) => `${r.section.padEnd(18)}${r.ms.toFixed(2).padStart(7)}`).join('\n')
+  }
   graphicsPanel.update(now, cameraMode, performance.now()-perfT0, renderer)
   input.endFrame()
   perfRing[perfIdx] = performance.now() - perfT0
@@ -3123,9 +3686,19 @@ function safeAdvance(elapsed: number, now: number): void {
     }
   }
 }
+/** Set while __ohBench drives frames itself: the rAF loop idles. */
+let benchHold = false
 function frame_(now: number): void {
+  if (benchHold) { requestAnimationFrame(frame_); return }
   lastRafAt = now
-  const elapsed = (now - lastFrame) / 1000
+  const intervalMs = rafIntervalMs(now, lastFrame)
+  const wasLite = adaptiveRes.lite
+  if (adaptiveRes.sample(intervalMs, now) !== null) applyPixelRatio()
+  if (adaptiveRes.lite !== wasLite) {
+    applyTerrainTier()
+    console.info(`[openhorizon] dynamic quality: terrain ${adaptiveRes.lite ? 'lite tier (over budget at the resolution floor)' : 'full tier'}`)
+  }
+  const elapsed = intervalMs / 1000
   lastFrame = now
   safeAdvance(elapsed, now)
   requestAnimationFrame(frame_)
@@ -3136,25 +3709,63 @@ function frame_(now: number): void {
 // after 5 min hidden. Worker clocks are exempt, so a metronome worker
 // ticks the same idle-stepper instead. Elapsed is clamped to 1 s per
 // tick: background runs near-real-time and RESUMES after an OS sleep
-// rather than fast-forwarding the gap.
+// rather than fast-forwarding the gap. Hidden pages only: rAF drives a
+// visible one however slowly (sim/frame-clock.ts).
 const metronome = new Worker(new URL('./metronome-worker.ts', import.meta.url), { type: 'module' })
 metronome.onmessage = () => {
   const now = performance.now()
-  if (now - lastRafAt < 400) return
-  const elapsed = Math.min((now - lastFrame) / 1000, 1)
-  if (elapsed < 0.2) return
+  const elapsed = metronomeStepS(now, lastRafAt, lastFrame, document.visibilityState === 'visible')
+  if (elapsed === null) return
   lastFrame = now
   safeAdvance(elapsed, now)
 }
 
 // ---- boot ----
+/** No airport data: park on the terrain at the default position (see
+ *  sim/spawn-fallback.ts) instead of staying at sea level under the ground. */
+function spawnWithoutAirports(reason: string): void {
+  const startedAt = performance.now()
+  const park = (elevM: number): void => {
+    aircraft.crashed = false
+    aircraft.spawnOnGround(0, 0, (300 * Math.PI) / 180, elevM)
+  }
+  const attempt = (): void => {
+    if (spawnDesc !== 'boot') return // a real spawn happened meanwhile
+    const ll = frame.fromLocal(0, 0)
+    const choice = chooseFallbackSpawn(tiles.hasElevationAt(ll.lat, ll.lon, 13), tiles.hasElevationAt(ll.lat, ll.lon), tiles.elevationAt(ll.lat, ll.lon), performance.now() - startedAt)
+    if (choice.kind === 'wait') { setTimeout(attempt, 500); return }
+    let parked = choice.kind === 'terrain' ? choice.elevM : 0
+    park(parked)
+    environment.reset()
+    setDaytimeAt(frame.fromLocal(0, 0).lon) // same default clock as an airport spawn
+    spawnDesc = 'NO AIRPORT DATA'
+    toast(`AIRPORT DATA UNAVAILABLE (${reason}) — PARKED ON ${choice.kind === 'terrain' ? 'TERRAIN' : 'SEA LEVEL'}`)
+    // Finer tiles may still arrive: keep the parked airplane on the drawn surface.
+    const until = performance.now() + 60_000
+    const watch = (): void => {
+      if (spawnDesc !== 'NO AIRPORT DATA' || performance.now() > until) return
+      const ground = aircraft.groundElevAt?.(0, 0) ?? parked
+      if (needsRepark(parked, ground, aircraft.data.groundSpeedKt, Math.hypot(aircraft.posNed.x, aircraft.posNed.y))) {
+        parked = ground
+        park(parked)
+      }
+      setTimeout(watch, 1000)
+    }
+    setTimeout(watch, 1000)
+  }
+  attempt()
+}
 airports
   .load()
   .then(() => {
     const khaf = airports.find('KHAF')
     if (khaf) spawnAtAirport(khaf, '30')
+    else spawnWithoutAirports('KHAF MISSING')
   })
-  .catch((err) => console.error('airport data failed to load:', err))
+  .catch((err) => {
+    console.error('airport data failed to load:', err)
+    spawnWithoutAirports(String(err?.message ?? err).slice(0, 40).toUpperCase())
+  })
 
 requestAnimationFrame(frame_)
 
@@ -3310,6 +3921,9 @@ Object.assign(window as unknown as Record<string, unknown>, {
     fogDensity: tiles.fogDensity,
     reversedDepth: renderer.capabilities.reversedDepthBuffer,
     pixelRatio: renderer.getPixelRatio(),
+    renderScale: adaptiveRes.scale,
+    terrainTier: tiles.shaderLite ? 'lite' : 'full',
+    terrainLod: { target: tiles.lodTarget, levels: tiles.lodStats() },
     exposure: renderer.toneMappingExposure,
     width: renderer.domElement.width,
     height: renderer.domElement.height,
@@ -3335,6 +3949,19 @@ Object.assign(window as unknown as Record<string, unknown>, {
     ...(designator ? { info: typeInfo(designator), parsed: parseDesc(typeInfo(designator).desc) } : {}),
   }),
   __ohTiles: (probeKey?: string) => tiles.debugImagery(probeKey),
+  /** Airframe weather (render/airframe-weather.ts): pin ice/snow/wet
+   *  (0..1) for inspection, or pass null to return to the weather. */
+  __ohAirframeWx: (o?: { ice?: number; snow?: number; wet?: number } | null) => {
+    if (o !== undefined) airframeWxOverride = o
+    return { ice: AIRFRAME_WEATHER.uAwIce.value, snow: AIRFRAME_WEATHER.uAwSnow.value, wet: AIRFRAME_WEATHER.uAwWet.value, override: airframeWxOverride }
+  },
+  /** Terrain mesh LOD (world/terrain-lod.ts): toggle it or set its pixel
+   *  target (A/B screenshots), and read how many tiles sit on each level. */
+  __ohLod: (on?: boolean, targetPx?: number) => {
+    if (on !== undefined) tiles.setLod(on)
+    if (targetPx !== undefined) tiles.setLodTarget(targetPx)
+    return { target: tiles.lodTarget, levels: tiles.lodStats() }
+  },
   __ohReplay: () => {
     const p = buildReplayPlots(recorder.samples, 240)
     return {
@@ -3392,6 +4019,117 @@ Object.assign(window as unknown as Record<string, unknown>, {
   },
   __ohMags: (pos: 'off' | 'both') => {
     systemsControls.magneto = pos
+  },
+  __ohProfile: () => ({ totalMs: profiler.totalMs(), sections: profiler.report() }),
+  /** Landing light: set (when the type has electrics) and read back. */
+  __ohLanding: (on?: boolean) => {
+    if (typeof on === 'boolean' && aircraft.P.electrical !== false) aircraftLights.landingOn = on
+    return aircraftLights.landingOn
+  },
+  /** GPU-synchronised frame timing (scripts/bench.mjs). The rAF loop idles
+   *  while it renders `frames` frames back to back, each followed by a
+   *  1-pixel readback so the time includes all of the GPU's work for that
+   *  frame. `hide` switches top-level scene categories off for the run
+   *  (__ohDraws names; 'shadows' disables the shadow map), so a category's
+   *  cost is total − hidden. The sim clock is held still (dt = 0 physics
+   *  would skip work, so it steps 1/60 s; pass the sim paused for a
+   *  stationary view). */
+  __ohBench: (frames = 5, warmup = 2, hide: string[] = []) => {
+    benchHold = true
+    // 'nocull' measures the terrain without coverage culling (same scene);
+    // 'finefirst' draws fine rings before coarse ones (renderOrder 20 − z).
+    if (hide.includes('nocull')) tiles.setCoverageCulling(false)
+    // 'nolod' draws every tile at full mesh resolution (same scene).
+    if (hide.includes('nolod')) tiles.setLod(false)
+    const orders: Array<[THREE.Object3D, number]> = []
+    if (hide.includes('finefirst')) for (const top of scene.children) {
+      if (!top.userData.terrainKey) continue
+      orders.push([top, top.renderOrder])
+      top.renderOrder = 20 - Number(String(top.userData.terrainKey).split('/')[0])
+    }
+    // 'skyfirst' restores the old opaque order: sky dome first, then the sea
+    // (renderOrder 0) under the terrain rings, instead of land → sea → sky.
+    if (hide.includes('skyfirst')) {
+      orders.push([sky.dome, sky.dome.renderOrder], [ocean.mesh, ocean.mesh.renderOrder])
+      sky.dome.renderOrder = -10
+      ocean.mesh.renderOrder = 0
+    }
+    const gl = renderer.getContext()
+    const px = new Uint8Array(4)
+    const hidden: THREE.Object3D[] = []
+    const catOf = (top: THREE.Object3D): string => top === mesh.group ? 'aircraft' : top.userData.terrainKey ? 'terrain' : (top.name || top.type)
+    scene.children.forEach((top, i) => {
+      // 'terrain:z11' hides one ring's tiles.
+      const ring = top.userData.terrainKey ? `terrain:z${String(top.userData.terrainKey).split('/')[0]}` : ''
+      if (top.visible && (hide.includes(catOf(top)) || hide.includes(`#${i}`) || (ring && hide.includes(ring)))) { top.visible = false; hidden.push(top) }
+    })
+    const shadowsWere = renderer.shadowMap.enabled
+    if (hide.includes('shadows')) renderer.shadowMap.enabled = false
+    // Objects that set their own visibility every frame (clouds, trails…)
+    // are re-hidden after each update by the patched render below.
+    const origRender = renderer.render.bind(renderer)
+    renderer.render = (sc: THREE.Object3D, cam: THREE.Camera) => {
+      if (sc === scene) for (const o of hidden) o.visible = false
+      origRender(sc, cam)
+    }
+    const total: number[] = [], cpu: number[] = []
+    try {
+      for (let i = 0; i < warmup + frames; i++) {
+        const t0 = performance.now()
+        lastFrame = t0
+        safeAdvance(1 / 60, t0)
+        const t1 = performance.now()
+        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px)
+        const t2 = performance.now()
+        if (i >= warmup) { total.push(t2 - t0); cpu.push(t1 - t0) }
+      }
+    } finally {
+      renderer.render = origRender
+      if (hide.includes('nocull')) tiles.setCoverageCulling(true)
+      if (hide.includes('nolod')) tiles.setLod(true)
+      for (const [o, r] of orders) o.renderOrder = r
+      for (const o of hidden) o.visible = true
+      renderer.shadowMap.enabled = shadowsWere
+      lastFrame = performance.now()
+      benchHold = false
+    }
+    const med = (a: number[]): number => { const b = [...a].sort((x, y) => x - y); return +(b[Math.floor(b.length / 2)] ?? 0).toFixed(1) }
+    const cats: Record<string, number> = {}
+    const children: Array<{ i: number; cat: string; drawables: number; tris: number; mat: string }> = []
+    scene.children.forEach((top, i) => {
+      const cat = catOf(top)
+      cats[cat] = (cats[cat] ?? 0) + 1
+      let drawables = 0, tris = 0, mat = ''
+      top.traverse((o) => {
+        const m = o as THREE.Mesh
+        if (!(m.isMesh || (o as THREE.Points).isPoints || (o as THREE.Line).isLine) || !o.visible) return
+        drawables++
+        const g = m.geometry as THREE.BufferGeometry | undefined
+        if (g) tris += Math.floor((g.index ? g.index.count : g.getAttribute('position')?.count ?? 0) / 3) * ((m as THREE.InstancedMesh).isInstancedMesh ? (m as THREE.InstancedMesh).count : 1)
+        if (!mat) { const mm = Array.isArray(m.material) ? m.material[0] : m.material; mat = mm ? (mm.name || mm.type) : '' }
+      })
+      if (drawables) children.push({ i, cat, drawables, tris, mat })
+    })
+    return {
+      frameMs: med(total), cpuMs: med(cpu), minMs: +Math.min(...total).toFixed(1),
+      calls: renderer.info.render.calls, triangles: renderer.info.render.triangles,
+      programs: renderer.info.programs?.length ?? 0,
+      size: [renderer.domElement.width, renderer.domElement.height], hidden: hide, categories: cats, children,
+    }
+  },
+  /** Visible drawables by scene category (what the draw calls are spent on). */
+  __ohDraws: () => {
+    const out: Record<string, number> = {}
+    for (const top of scene.children) {
+      if (!top.visible) continue
+      const cat = top === mesh.group ? 'aircraft' : top.userData.terrainKey ? 'terrain' : (top.name || top.type)
+      top.traverseVisible((o) => {
+        if (!(o instanceof THREE.Mesh || o instanceof THREE.Points || o instanceof THREE.Line)) return
+        const key = o === top || cat !== 'aircraft' ? cat : (cockpit.group.getObjectById(o.id) ? 'cockpit' : 'aircraft')
+        out[key] = (out[key] ?? 0) + 1
+      })
+    }
+    return Object.entries(out).sort((a, b) => b[1] - a[1])
   },
   __ohSave: () => { saveSnapshot(); try { return localStorage.getItem('oh-save') } catch { return null } },
   __ohLoad: () => loadSnapshot(),
@@ -3485,6 +4223,7 @@ Object.assign(window as unknown as Record<string, unknown>, {
     wxSlabs = []
     wxBlended = null
     aircraft.isaTempOffsetC = 0
+    aircraft.humidity = null
     wind.setSteady(dirDeg, kt)
   },
   __ohWx: () => ({
@@ -3544,7 +4283,26 @@ void distanceM
 
 const graphicsPanel = new GraphicsPanel(renderer, {
   clearInput: () => input.clearHeld(),
-  quality: mode => { clouds.setQuality(mode); tiles.setDetailEnabled(mode !== 'performance') },
+  mapLayer: source => applyImagerySource(source, true),
+  realism: (key, on) => { setRealism(key, on); toast(`${key.toUpperCase()} ${on ? 'ON' : 'OFF'}`) },
+  quality: mode => {
+    qualityMode = mode
+    clouds.setQuality(mode)
+    tiles.setDetailEnabled(mode !== 'performance')
+    applyTerrainTier()
+    sky.setShadowQuality(mode)
+    pixelCap = Math.min(window.devicePixelRatio, mode === 'performance' ? 1 : mode === 'ultra' ? 2 : 1.5)
+    applyPixelRatio()
+  },
+  frameRate: fps => {
+    adaptiveRes.enabled = fps !== 0
+    if (fps !== 0) adaptiveRes.targetMs = 1000 / fps
+    else adaptiveRes.reset()
+    applyPixelRatio()
+    applyTerrainTier()
+    try { localStorage.setItem('oh-frame-rate', String(fps)) } catch { /* private mode */ }
+    toast(fps === 0 ? 'FIXED RESOLUTION' : `DYNAMIC RESOLUTION · ${fps} FPS TARGET`)
+  },
   camera: mode => { cameraMode = mode },
   lighting: mode => {
     const ll = frame.fromLocal(aircraft.posNed.x,aircraft.posNed.y)
@@ -3568,14 +4326,28 @@ const graphicsPanel = new GraphicsPanel(renderer, {
     liveWeatherOn = false
     const ll = frame.fromLocal(aircraft.posNed.x,aircraft.posNed.y)
     const elevFt = (aircraft.groundElevAt?.(aircraft.posNed.x,aircraft.posNed.y) ?? 0)/FT
-    const cloud = mode === 'scattered' ? 'SCT025' : mode === 'overcast' ? 'OVC018' : 'SKC'
+    // Manual presets as METAR bodies (wind, visibility, weather, cloud, T/Td, QNH).
+    const presets: Record<string, string> = {
+      clear: '30008KT 10SM SKC 18/12 A2992',
+      scattered: '30008KT 10SM SCT025 18/12 A2992',
+      overcast: '30008KT 10SM OVC018 18/12 A2992',
+      rain: '21012KT 4SM -RA BR BKN012 OVC025 12/11 A2985',
+      snow: '36010KT 2SM SN BKN008 OVC015 M03/M05 A3002',
+      storm: '24018G30KT 3SM +TSRA BKN015CB OVC040 22/19 A2975',
+    }
+    const body = presets[mode] ?? presets.clear!
     const date = new Date(baseDate.getTime()+(loop.simTime+scrubSeconds)*1000)
     const stamp = [date.getUTCDate(),date.getUTCHours(),date.getUTCMinutes()].map(n=>String(n).padStart(2,'0')).join('')
-    wxStations = [{ metar: parseMetar(`KHAF ${stamp}Z 30008KT 10SM ${cloud} 18/12 A2992`),lat:ll.lat,lon:ll.lon,elevFt }]
+    wxStations = [{ metar: parseMetar(`KHAF ${stamp}Z ${body}`),lat:ll.lat,lon:ll.lon,elevFt }]
     applyBlendedWeather(blendWeather(wxStations,ll.lat,ll.lon))
-    wxDesc = `MANUAL ${mode.toUpperCase()} · 300@8 10SM`
+    wxDesc = `MANUAL ${mode.toUpperCase()} · ${body.split(' ').slice(0, 3).join(' ')}`
   },
 })
+
+onMapLayerChanged = (src, available) => graphicsPanel.setMapLayer(src, available)
+onRealismChanged = () => graphicsPanel.setRealism(realismState())
+graphicsPanel.setRealism(realismState())
+graphicsPanel.setMapLayer(imagerySource, googleImageryAvailable)
 
 new LoadingPanel(FLEET_ACTIVE.params, {
   current: currentLoading,

@@ -1,11 +1,12 @@
 import * as THREE from 'three'
-import { SKY_LOOKUP } from '../render/atmosphere-shader'
 import { loadDetailedImagery } from './imagery-detail'
 import {
   lonToTileX, latToTileY, tileXToLon, tileYToLat, toNedMeters, fromNedMeters,
   metersPerDegree, type LatLon,
 } from '../math/geo'
-import { TerrainCoverage, TERRAIN_COVERAGE_GLSL, sampleTerrainTriangles } from './terrain-coverage'
+import { TerrainCoverage, sampleTerrainTriangles } from './terrain-coverage'
+import { TERRAIN_VERT, TERRAIN_FRAG } from './terrain-shader'
+import { lodIndices, chooseStride, distanceToBox, type LodStride } from './terrain-lod'
 import type { TileResponse } from './terrain-worker'
 
 /** Floating-origin world frame (§4.3): NED meters around a movable anchor. */
@@ -54,6 +55,8 @@ interface Tile {
   requestId: number
   baseMat?: THREE.ShaderMaterial
   coverage?: TerrainCoverage
+  /** Mesh level of detail (terrain-lod.ts): index stride over the grid. */
+  stride: LodStride
   coverageTexture?: THREE.DataTexture
   z: number
   latC: number
@@ -76,105 +79,6 @@ interface Tile {
   imQueued?: boolean
 }
 
-const TERRAIN_VERT = /* glsl */ `
-  uniform vec2 uNormalScale;
-  varying vec3 vColor;
-  varying vec3 vNormal;
-  varying float vDist, vCloudDepth;
-  varying vec2 vUv;
-  varying float vUrban;
-  varying vec2 vWXZ;
-  varying float vAltitude;
-  attribute vec3 color;
-  attribute float urban;
-  void main() {
-    vColor = color;
-    vUv = uv;
-    vUrban = urban;
-    vNormal = normalize(mat3(modelMatrix) * (normal * vec3(uNormalScale.x, 1.0, uNormalScale.y)));
-    vec4 wp = modelMatrix * vec4(position, 1.0);
-    vWXZ = wp.xz;
-    vAltitude = wp.y;
-    float dx = wp.x - cameraPosition.x;
-    float dz = wp.z - cameraPosition.z;
-    float d2 = dx*dx + dz*dz;
-    wp.y -= d2 / (2.0 * 6371000.0); // earth curvature drop
-    vDist = sqrt(d2);
-    vCloudDepth = -(viewMatrix * wp).z;
-    gl_Position = projectionMatrix * viewMatrix * wp;
-  }
-`
-const TERRAIN_FRAG = /* glsl */ `
-  uniform vec3 uSunDir;
-  uniform float uDayness, uLowSun, uFogDensity, uHasImagery, uSunTransmission, uCloudDensity;
-  uniform vec3 uCloudColor;
-  uniform sampler2D uImagery, uSky;
-  uniform vec2 uWorldOffset;
-  varying vec3 vColor, vNormal;
-  varying float vDist, vUrban, vAltitude, vCloudDepth;
-  varying vec2 vUv, vWXZ;
-  ${SKY_LOOKUP}
-  ${TERRAIN_COVERAGE_GLSL}
-  float hash(vec2 p) {
-    vec3 p3 = fract(vec3(p.xyx)*0.1031);
-    p3 += dot(p3,p3.yzx+33.33);
-    return fract((p3.x+p3.y)*p3.z);
-  }
-  float noise(vec2 p) {
-    vec2 i = floor(p), f = fract(p);
-    f = f*f*(3.0-2.0*f);
-    return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),
-      mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);
-  }
-  void main() {
-    if (coveredByReadyTerrain(vUv)) discard;
-    vec2 ground = vWXZ + uWorldOffset;
-    float ndl = max(dot(normalize(vNormal),normalize(uSunDir)),0.0);
-    vec3 sunTint = vec3(1.0,1.0-0.35*uLowSun,1.0-0.65*uLowSun);
-    // Vertex palette is authored as display RGB; imagery is tagged sRGB
-    // on upload and is decoded by the texture sampler into linear light.
-    vec3 albedo = pow(max(vColor,vec3(0)),vec3(2.2));
-    vec4 tex = texture2D(uImagery,vUv);
-    float imW = uHasImagery*tex.a*(1.0-smoothstep(38000.0,46000.0,vDist));
-    albedo = mix(albedo,tex.rgb,imW);
-    float footprint = max(length(dFdx(ground)),length(dFdy(ground)));
-    float macro = noise(ground*0.018);
-    float detail = noise(ground*0.7);
-    float nearDetail = (1.0-smoothstep(1.0,5.0,footprint));
-    // Broad biome variation is suppressed on photos; fine grain fades by
-    // pixel footprint, keeping low passes detailed and distant hills stable.
-    albedo *= mix(0.82+0.36*macro,1.0,imW*0.9);
-    albedo *= 1.0+(detail-0.5)*0.16*nearDetail;
-    float direct = mix(ndl,mix(1.0,ndl,0.4),imW);
-    vec3 lit = albedo*(vec3(0.015)+vec3(0.35,0.43,0.53)*uDayness+
-      sunTint*0.65*uDayness*direct*uSunTransmission);
-    float night = clamp(1.0-uDayness*1.6,0.0,1.0);
-    if (night>0.001 && vUrban>0.001) {
-      float h = hash(floor(ground/12.0));
-      float speck = smoothstep(0.86,0.93,h)*(0.5+0.5*fract(h*9.7));
-      lit += vUrban*night*vec3(1.0,0.5,0.16)*(0.005+0.4*speck*smoothstep(150.0,700.0,vDist));
-    }
-    vec3 direction = normalize(vec3(vWXZ.x-cameraPosition.x,
-      vAltitude-cameraPosition.y,vWXZ.y-cameraPosition.z)+vec3(1e-5));
-    vec3 hazeDir = normalize(vec3(direction.x,max(direction.y,0.015),direction.z));
-    vec3 haze = skyRadiance(uSky,hazeDir);
-    // Integrate an exponential height density along the viewing segment.
-    float h0 = max(cameraPosition.y,0.0)/8000.0;
-    float h1 = max(vAltitude,0.0)/8000.0;
-    float dh = h1-h0;
-    float meanDensity = abs(dh)<0.01 ? exp(-0.5*(h0+h1)) : (exp(-h0)-exp(-h1))/dh;
-    float distance = length(vec3(vDist,vAltitude-cameraPosition.y,0.0));
-    float fog = 1.0-exp(-distance*uFogDensity*meanDensity);
-    lit = mix(lit,haze,fog);
-    gl_FragColor = vec4(lit,1.0);
-    #include <tonemapping_fragment>
-    #include <colorspace_fragment>
-    // Match standard materials: cloud fog is composed in output color space.
-    gl_FragColor.rgb = mix(gl_FragColor.rgb, linearToOutputTexel(vec4(uCloudColor,1.0)).rgb,
-      1.0-exp(-vCloudDepth*vCloudDepth*uCloudDensity*uCloudDensity));
-  }
-`
-
 export class TileManager {
   private readonly tiles = new Map<string, Tile>()
   private readonly workers: Worker[] = []
@@ -189,6 +93,8 @@ export class TileManager {
   // material's uniform OBJECTS for light/fog (one write updates all) and
   // its GLSL source (three compiles one program for the lot).
   private imageryOn = true
+  /** Tile path prefix of the active photo/map layer (USGS or a Google layer). */
+  private imageryBase = '/proxy/imagery'
   private imLoading = 0
   private readonly imQueue: string[] = []
   private imFailStreak = 0
@@ -221,6 +127,12 @@ export class TileManager {
         uSky: { value: white },
         uWorldOffset: { value: new THREE.Vector2() },
         uHasImagery: { value: 0 },
+        uWetness: { value: 0 },
+        uSnowCover: { value: 0 },
+        // Cloud shadows (render/cloud-shadows.ts); off until a map is set.
+        uCloudShadow: { value: white },
+        uCloudShadowRect: { value: new THREE.Vector4(0, 0, 1, 1) },
+        uCloudShadowOn: { value: 0 },
       },
       vertexShader: TERRAIN_VERT,
       fragmentShader: TERRAIN_FRAG,
@@ -233,6 +145,80 @@ export class TileManager {
   }
 
   setSky(texture: THREE.Texture): void { this.material.uniforms.uSky!.value = texture }
+  /** Terrain shader tier: false = the lite program (compiled without the
+   *  fBm detail: TERRAIN_LITE). Switching recompiles once per tier. */
+  setShaderQuality(full: boolean): void {
+    if (this.liteShader === !full) return
+    this.liteShader = !full
+    for (const t of this.tiles.values()) for (const m of [t.baseMat, t.imMat]) if (m) this.applyTier(m)
+  }
+  get shaderLite(): boolean { return this.liteShader }
+  private liteShader = false
+  /** Mesh level of detail (terrain-lod.ts); off only for A/B benchmarks. */
+  setLod(on: boolean): void {
+    if (this.lodOn === on) return
+    this.lodOn = on
+    for (const t of this.tiles.values()) {
+      if (!t.mesh) continue
+      t.stride = on ? this.strideFor(t) : 1
+      this.applyIndex(t)
+    }
+  }
+  /** Largest projected grid cell (px) a coarser level may produce. */
+  setLodTarget(px: number): void { this.lodTargetPx = px }
+  get lodTarget(): number { return this.lodTargetPx }
+  private lodOn = true
+  private lodTargetPx = 8
+  private readonly lodCam = new THREE.Vector3(0, 1e9, 0)
+  private lodPxPerRad = 0
+  /** Per frame, before rendering: re-pick every tile's level for this
+   *  camera. pxPerRad: render-target pixels per radian of view
+   *  (drawing-buffer height × zoom / (2 tan(fov/2))). */
+  updateLod(camPos: THREE.Vector3, pxPerRad: number): void {
+    this.lodCam.copy(camPos)
+    this.lodPxPerRad = pxPerRad
+    if (!this.lodOn) return
+    for (const t of this.tiles.values()) {
+      if (t.state !== 'ready' || !t.mesh) continue
+      const s = this.strideFor(t)
+      if (s !== t.stride) { t.stride = s; this.applyIndex(t) }
+    }
+  }
+  /** Triangles drawn per level across the ready tiles (diagnostics). */
+  lodStats(): Record<number, number> {
+    const out: Record<number, number> = {}
+    for (const t of this.tiles.values()) if (t.mesh) out[t.stride] = (out[t.stride] ?? 0) + 1
+    return out
+  }
+  private strideFor(t: Tile): LodStride {
+    const mesh = t.mesh, box = mesh?.geometry.boundingBox, G = t.gridSize
+    if (!mesh || !box || !G || !(this.lodPxPerRad > 0)) return 1
+    const hx = box.max.x * mesh.scale.x, hz = box.max.z * mesh.scale.z
+    const cy = (box.min.y + box.max.y) / 2, hy = (box.max.y - box.min.y) / 2
+    const c = this.lodCam
+    const d = distanceToBox(c.x, c.y, c.z, mesh.position.x, cy, mesh.position.z, hx, hy, hz)
+    return chooseStride((2 * Math.max(hx, hz)) / (G - 1), d, this.lodPxPerRad, this.lodTargetPx, t.stride)
+  }
+  private applyTier(m: THREE.ShaderMaterial): THREE.ShaderMaterial {
+    const has = 'TERRAIN_LITE' in m.defines
+    if (has === this.liteShader) return m
+    if (this.liteShader) m.defines.TERRAIN_LITE = ''
+    else delete m.defines.TERRAIN_LITE
+    m.needsUpdate = true
+    return m
+  }
+  /** Cloud-shadow darkness map over the terrain (render-frame rect). */
+  setCloudShadows(texture: THREE.Texture, rect: THREE.Vector4, on: number): void {
+    const u = this.material.uniforms
+    u.uCloudShadow!.value = texture
+    ;(u.uCloudShadowRect!.value as THREE.Vector4).copy(rect)
+    u.uCloudShadowOn!.value = on
+  }
+  /** Surface weather 0..1 (shared uniform objects reach every tile clone). */
+  setSurfaceWeather(wetness: number, snowCover: number): void {
+    this.material.uniforms.uWetness!.value = wetness
+    this.material.uniforms.uSnowCover!.value = snowCover
+  }
   setCloudFog(fog: THREE.FogExp2): void {
     this.material.uniforms.uCloudDensity!.value = fog.density
     ;(this.material.uniforms.uCloudColor!.value as THREE.Color).copy(fog.color)
@@ -261,9 +247,10 @@ export class TileManager {
     if (!tile) return
     const controller = new AbortController()
     this.detailLoading = { key: tile.key, controller }
-    loadDetailedImagery(tile.key, AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]))
+    const base = this.imageryBase
+    loadDetailedImagery(tile.key, AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]), base)
       .then(texture => {
-        if (this.tiles.get(tile.key) !== tile || !this.detailWanted.has(tile.key) || !tile.imMat || !this.imageryOn) {
+        if (this.tiles.get(tile.key) !== tile || !this.detailWanted.has(tile.key) || !tile.imMat || !this.imageryOn || base !== this.imageryBase) {
           texture.dispose()
           return
         }
@@ -340,6 +327,7 @@ export class TileManager {
       key, requestId: ++this.nextRequestId, z: ring.z, latC, lonC, latN, latS, lonW, lonE,
       sizeEastM: (lonE - lonW) * m.east,
       sizeNorthM: (latN - latS) * m.north,
+      stride: 1,
       state: 'loading',
       lastWanted: this.stamp,
     }
@@ -407,6 +395,7 @@ export class TileManager {
     geo.setAttribute('uv', new THREE.BufferAttribute(resp.uvs, 2))
     geo.setAttribute('urban', new THREE.BufferAttribute(resp.urban, 1))
     geo.setIndex(new THREE.BufferAttribute(resp.indices, 1))
+    geo.computeBoundingBox()
     tile.coverage = new TerrainCoverage(tile.key)
     tile.coverageTexture = new THREE.DataTexture(tile.coverage.cells, tile.coverage.size, tile.coverage.size, THREE.RedFormat)
     tile.coverageTexture.minFilter = tile.coverageTexture.magFilter = THREE.NearestFilter
@@ -422,6 +411,7 @@ export class TileManager {
       },
       vertexShader: TERRAIN_VERT, fragmentShader: TERRAIN_FRAG,
     })
+    this.applyTier(tile.baseMat)
     const mesh = new THREE.Mesh(geo, tile.baseMat)
     mesh.userData.terrainKey = tile.key
     mesh.frustumCulled = true
@@ -432,6 +422,10 @@ export class TileManager {
     tile.gridSize = resp.gridSize
     tile.state = 'ready'
     this.placeTile(tile)
+    // Start at the level the current view wants. Coarse tiles (which finer
+    // ones can cover) get their list from the coverage refresh just below.
+    tile.stride = this.lodOn ? this.strideFor(tile) : 1
+    if (tile.stride !== 1 && tile.coverage.size <= 1) this.applyIndex(tile)
     this.scene.add(mesh)
     this.refreshCoverage(tile)
     this.queueImagery(tile)
@@ -445,22 +439,44 @@ export class TileManager {
     if (on === this.imageryOn) return
     this.imageryOn = on
     this.imFailStreak = 0
-    if (on) {
-      for (const t of this.tiles.values()) if (t.state === 'ready') this.queueImagery(t)
-    } else {
-      this.imQueue.length = 0
-      this.detailLoading?.controller.abort()
-      this.detailWanted.clear()
-      for (const t of this.tiles.values()) {
-        t.imQueued = false
-        if (t.imMat && t.mesh) t.mesh.material = t.baseMat!
-        t.imTex?.dispose()
-        t.detailTex?.dispose()
-        t.imMat?.dispose()
-        t.imTex = undefined
-        t.detailTex = undefined
-        t.imMat = undefined
-      }
+    if (on) this.requeueImagery()
+    else this.dropImagery()
+  }
+
+  /** Switch the draped layer (tile path prefix, e.g. `/proxy/imagery` or
+   *  `/proxy/gmaps/hybrid`). Every loaded photo is released and reloaded
+   *  from the new source; in-flight loads for the old one are discarded. */
+  setImageryBase(base: string): void {
+    if (base === this.imageryBase) return
+    this.imageryBase = base
+    this.imFailStreak = 0
+    this.dropImagery()
+    this.detailRetry.clear()
+    this.lastDetailUpdate = -Infinity
+    if (this.imageryOn) this.requeueImagery()
+  }
+
+  get imagerySourceBase(): string {
+    return this.imageryBase
+  }
+
+  private requeueImagery(): void {
+    for (const t of this.tiles.values()) if (t.state === 'ready') this.queueImagery(t)
+  }
+
+  private dropImagery(): void {
+    this.imQueue.length = 0
+    this.detailLoading?.controller.abort()
+    this.detailWanted.clear()
+    for (const t of this.tiles.values()) {
+      t.imQueued = false
+      if (t.imMat && t.mesh) t.mesh.material = t.baseMat!
+      t.imTex?.dispose()
+      t.detailTex?.dispose()
+      t.imMat?.dispose()
+      t.imTex = undefined
+      t.detailTex = undefined
+      t.imMat = undefined
     }
   }
 
@@ -556,7 +572,7 @@ export class TileManager {
    *  (512 px ≈ 7.6 m/px) with fallback to the single z13 tile; z11
    *  keeps single tiles. Alpha is preserved (no-coverage children stay
    *  transparent → the shader's per-pixel fallback still works). */
-  private async loadImageryTexture(key: string): Promise<THREE.Texture> {
+  private async loadImageryTexture(key: string, base: string): Promise<THREE.Texture> {
     const parts = key.split('/')
     const z = Number(parts[0])
     const x = Number(parts[1])
@@ -569,7 +585,7 @@ export class TileManager {
     if (z === 13) {
       try {
         const kids = await Promise.all([0, 1, 2, 3].map((i) =>
-          fetchBitmap(`/proxy/imagery/14/${x * 2 + (i % 2)}/${y * 2 + (i >> 1)}`)))
+          fetchBitmap(`${base}/14/${x * 2 + (i % 2)}/${y * 2 + (i >> 1)}`)))
         const canvas = document.createElement('canvas')
         canvas.width = canvas.height = 512
         const ctx = canvas.getContext('2d')!
@@ -582,7 +598,7 @@ export class TileManager {
         // fall through to the single z13 tile
       }
     }
-    const bmp = await fetchBitmap(`/proxy/imagery/${key}`)
+    const bmp = await fetchBitmap(`${base}/${key}`)
     const canvas = document.createElement('canvas')
     canvas.width = bmp.width
     canvas.height = bmp.height
@@ -600,9 +616,13 @@ export class TileManager {
         continue
       }
       this.imLoading++
-      this.loadImageryTexture(key)
+      const base = this.imageryBase
+      this.loadImageryTexture(key, base)
         .then((tex) => {
           this.imLoading--
+          // A source switch while this was in flight makes it stale: drop
+          // it without touching the tile's (possibly re-queued) state.
+          if (base !== this.imageryBase) { tex.dispose(); this.pumpImagery(); return }
           this.imFailStreak = 0
           const t = this.tiles.get(key)
           if (!t || !this.imageryOn || t.imTex || !t.mesh) {
@@ -623,6 +643,7 @@ export class TileManager {
               vertexShader: TERRAIN_VERT,
               fragmentShader: TERRAIN_FRAG,
             })
+            this.applyTier(t.imMat)
             t.mesh.material = t.imMat
           }
           if (t) t.imQueued = false
@@ -630,6 +651,8 @@ export class TileManager {
         })
         .catch(() => {
           this.imLoading--
+          // Failures from a source that is no longer active don't count.
+          if (base !== this.imageryBase) { this.pumpImagery(); return }
           const t = this.tiles.get(key)
           if (t) t.imQueued = false
           // Missing tiles keep their stylized look (never a black world);
@@ -699,7 +722,53 @@ export class TileManager {
         changed.latS < tile.latS || changed.latN > tile.latN)) continue
       tile.coverage.rebuild(ready)
       tile.coverageTexture.needsUpdate = true
+      // The finest ring has nothing finer to cover it.
+      if (tile.coverage.size > 1) this.applyIndex(tile)
     }
+  }
+
+  /** Coverage culling on/off (benchmark A/B in one scene; default on). */
+  setCoverageCulling(on: boolean): void {
+    this.coverageCulling = on
+    for (const tile of this.tiles.values()) this.applyIndex(tile)
+  }
+  private coverageCulling = true
+
+  /** Upload the tile's triangle list: its level of detail, less every
+   *  triangle the coverage test would discard whole because it lies inside
+   *  cells that ready finer tiles already draw. Exact (partly covered
+   *  triangles stay, and the shader keeps discarding pixel by pixel), but
+   *  coarse rings no longer transform and rasterize the ground under the
+   *  finer ones: near the ground that was every pixel once per ring. */
+  private applyIndex(tile: Tile): void {
+    const geo = tile.mesh?.geometry, G = tile.gridSize, cov = tile.coverage
+    const index = geo?.getIndex()
+    if (!geo || !G || !index) return
+    const src = lodIndices(G, this.lodOn ? tile.stride : 1)
+    const dst = index.array as Uint32Array
+    const uv = geo.getAttribute('uv')?.array as ArrayLike<number> | undefined
+    let k = 0
+    if (this.coverageCulling && cov && cov.size > 1 && uv) {
+      for (let t = 0; t + 2 < src.length; t += 3) {
+        const a = src[t]!, b = src[t + 1]!, c = src[t + 2]!
+        const ua = uv[a * 2]!, ub = uv[b * 2]!, uc = uv[c * 2]!
+        const va = uv[a * 2 + 1]!, vb = uv[b * 2 + 1]!, vc = uv[c * 2 + 1]!
+        const u0 = Math.min(ua, ub, uc), u1 = Math.max(ua, ub, uc)
+        // North fraction = 1 − v (the shader's convention).
+        const n0 = 1 - Math.max(va, vb, vc), n1 = 1 - Math.min(va, vb, vc)
+        if (cov.coversBox(u0, u1, n0, n1)) continue
+        dst[k++] = a; dst[k++] = b; dst[k++] = c
+      }
+    } else {
+      dst.set(src)
+      k = src.length
+    }
+    geo.setDrawRange(0, k)
+    if (k === 0) return // nothing drawn: nothing to upload
+    // Upload only the part in use (a coarse level is a fraction of it).
+    index.clearUpdateRanges()
+    index.addUpdateRange(0, k)
+    index.needsUpdate = true
   }
 
   /** CPU equivalent of production fragment visibility for terrain inspection.
@@ -710,6 +779,17 @@ export class TileManager {
     const u = (lon - tile.lonW) / (tile.lonE - tile.lonW)
     const v = (tile.latN - lat) / (tile.latN - tile.latS)
     return !tile.coverage?.covered(u, v)
+  }
+
+  /** Whether a loaded tile of at least `minZoom` covers lat/lon
+   *  (elevationAt returns 0 otherwise). */
+  hasElevationAt(lat: number, lon: number, minZoom = 0): boolean {
+    for (const ring of RINGS) {
+      if (ring.z < minZoom) continue
+      const tile = this.tiles.get(`${ring.z}/${Math.floor(lonToTileX(lon, ring.z))}/${Math.floor(latToTileY(lat, ring.z))}`)
+      if (tile?.state === 'ready' && tile.heights && tile.gridSize) return true
+    }
+    return false
   }
 
   /** Terrain elevation (m MSL) at lat/lon from the best loaded tile. */

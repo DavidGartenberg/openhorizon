@@ -12,6 +12,7 @@ import { computeAero, makeAeroOutput, type AeroInput } from './aero'
 import { propCt, propCp, engineBrakeTorque, equilibriumRpm, governedThrustN } from './propulsion'
 import { thrustAvailableN } from './turbofan'
 import { isa, G } from './atmosphere'
+import { vapourFraction, type SurfaceHumidity } from './weather/humidity'
 
 export interface TrimResult {
   converged: boolean
@@ -23,6 +24,10 @@ export interface TrimResult {
   thrustN: number
   shaftPowerW: number
   residual: number
+  /** Airbrake deployment (0..1) in the solution. An aircraft with no thrust
+   *  (a glider) holds a commanded path on its airbrakes, so this is the
+   *  third unknown in its place; always 0 for powered aircraft. */
+  airbrake: number
 }
 
 export interface TrimSpec {
@@ -42,6 +47,8 @@ export interface TrimSpec {
   /** Live ISA temperature offset, °C (9B): a hot/cold-day final spawn was
    *  trimmed for the standard atmosphere and arrived mistrimmed. */
   isaTempOffsetC?: number
+  /** Water vapour in the air (aircraft.humidity): lighter, humid air. */
+  humidity?: SurfaceHumidity | null
 }
 
 interface Propelled {
@@ -65,12 +72,13 @@ function jetAt(throttle: number, tasMs: number, rho: number, aMs: number, P: Air
   }
 }
 
-function propAt(throttle: number, vAxial: number, rho: number, P: AircraftParams): Propelled {
+/** pf: engine power factor (humid air's lost charge), as stepPropulsion's intake factor. */
+function propAt(throttle: number, vAxial: number, rho: number, P: AircraftParams, pf = 1): Propelled {
   const D = P.propDiameterM
   if (P.propGoverned) {
     // Governor holds redline; thrust from the shared governed model.
     const omegaRef = (P.redlineRpm * Math.PI) / 30
-    const qE = Math.max(engineBrakeTorque(throttle, P.redlineRpm, rho, P), 0)
+    const qE = Math.max(engineBrakeTorque(throttle, P.redlineRpm, rho, P) * pf, 0)
     const powerW = qE * omegaRef
     return {
       thrustN: governedThrustN(powerW, vAxial, rho, D, P.redlineRpm, P.propEtaScale ?? 1),
@@ -79,13 +87,13 @@ function propAt(throttle: number, vAxial: number, rho: number, P: AircraftParams
       powerW,
     }
   }
-  const rpm = equilibriumRpm(throttle, vAxial, rho, P)
+  const rpm = equilibriumRpm(throttle, vAxial, rho, P, pf)
   const n = rpm / 60
   const J = Math.max(vAxial, 0) / Math.max(n * D, 0.1)
   const thrust = propCt(J, P.propCtTable) * rho * n * n * D ** 4
   const torque = Math.max((propCp(J, P.propCpTable) / (2 * Math.PI)) * rho * n * n * D ** 5, 0)
   const omega = (rpm * Math.PI) / 30
-  const qEng = Math.max(engineBrakeTorque(throttle, rpm, rho, P), 0)
+  const qEng = Math.max(engineBrakeTorque(throttle, rpm, rho, P) * pf, 0)
   return { thrustN: thrust, torqueNm: torque, rpm, powerW: qEng * omega }
 }
 
@@ -103,7 +111,7 @@ const AIR_SCRATCH = { temperatureK: 0, pressurePa: 0, densityKgM3: 0, speedOfSou
 
 function residuals(
   s: TrimSpec, alpha: number, elevator: number, throttle: number, gamma: number,
-  aeroOut = makeAeroOutput(),
+  aeroOut = makeAeroOutput(), airbrake = 0,
 ): { fx: number; fz: number; m: number; prop: Propelled } {
   const P = s.params ?? C172S
   const air = isa(s.altM, AIR_SCRATCH)
@@ -112,19 +120,24 @@ function residuals(
     air.densityKgM3 = air.pressurePa / (R_AIR_TRIM * air.temperatureK)
     air.speedOfSoundMs = Math.sqrt(1.4 * R_AIR_TRIM * air.temperatureK)
   }
+  // Humid air, as Aircraft.step: lighter, and a piston engine's charge
+  // loses the vapour's share.
+  const vapour = s.humidity ? vapourFraction(s.humidity, air.pressurePa, air.temperatureK) : 0
+  air.densityKgM3 *= 1 - 0.378 * vapour
   const rho = air.densityKgM3
   const W = s.massKg * G
   const prop = P.jet
     ? jetAt(throttle, s.tasMs, rho, air.speedOfSoundMs, P)
-    : propAt(throttle, s.tasMs * Math.cos(alpha), rho, P)
+    : propAt(throttle, s.tasMs * Math.cos(alpha), rho, P, 1 - vapour)
 
   const ai: AeroInput = {
     rho, vAir: s.tasMs, alpha, beta: 0, alphaDot: 0, p: 0, q: 0, r: 0,
     elevatorRad: elevator, aileronRad: 0, rudderRad: 0, flapsDeg: s.flapsDeg,
     thrustN: prop.thrustN, propTorqueNm: prop.torqueNm, heightAglM: 1000,
     mach: P.machModel ? s.tasMs / air.speedOfSoundMs : 0,
-    extraCd: s.extraCd ?? 0,
-    extraClDump: s.extraClDump ?? 0,
+    // Airbrakes add exactly what the airframe adds in flight (aircraft.ts).
+    extraCd: (s.extraCd ?? 0) + (airbrake && P.spoilers ? P.spoilers.dCd * airbrake : 0),
+    extraClDump: (s.extraClDump ?? 0) + (airbrake && P.spoilers ? P.spoilers.dCl * airbrake : 0),
   }
   if (P.flaperons) {
     const mixed = {flapsDeg:0,aileronRad:0,flaperonLeftRad:0,flaperonRightRad:0}
@@ -144,12 +157,42 @@ function residuals(
   }
 }
 
+/** Thrust the throttle can change at this condition (N): ~0 for a glider. */
+function thrustAuthorityN(spec: TrimSpec, P: AircraftParams): number {
+  const air = isa(spec.altM)
+  const at = (thr: number): number => (P.jet
+    ? jetAt(thr, spec.tasMs, air.densityKgM3, air.speedOfSoundMs, P)
+    : propAt(thr, spec.tasMs, air.densityKgM3, P)).thrustN
+  return Math.abs(at(1) - at(0))
+}
+
 export function trim(spec: TrimSpec): TrimResult {
   const P = spec.params ?? C172S
-  const solveThrottle = spec.gammaRad !== undefined
+  // No thrust to trim with (gliders: the throttle column of the Jacobian is
+  // zero, the solve was singular and returned its initial guess — a glider
+  // spawned on final then entered a ±20° phugoid). The airbrakes take the
+  // throttle's role; a path shallower than the clean glide (level flight)
+  // or steeper than full airbrake becomes the nearest steady glide.
+  if (spec.gammaRad !== undefined && P.spoilers && thrustAuthorityN(spec, P) < 1e-3 * spec.massKg * G) {
+    const onPath = solve(spec, 'airbrake', 0)
+    if (onPath.converged) return onPath
+    const glide = solve({ ...spec, gammaRad: undefined, throttle: 0 }, 'gamma', onPath.airbrake)
+    return glide.residual < onPath.residual ? glide : onPath
+  }
+  return solve(spec, spec.gammaRad !== undefined ? 'throttle' : 'gamma', 0)
+}
+
+/** Damped Newton on (α, δe, third) where third is the throttle (γ given),
+ *  γ (throttle given) or the airbrake (γ given, unpowered). */
+function solve(spec: TrimSpec, mode: 'throttle' | 'gamma' | 'airbrake', airbrakeFixed: number): TrimResult {
+  const P = spec.params ?? C172S
+  const solveThrottle = mode !== 'gamma' // the third unknown is bounded to [0, 1]
   let alpha = 0.03
   let elevator = 0
-  let third = solveThrottle ? 0.5 : -0.05 // throttle or gamma initial guess
+  let third = mode === 'throttle' ? 0.5 : mode === 'gamma' ? -0.05 : 0.2 // initial guess
+  const throttleOf = (x: number): number => (mode === 'throttle' ? x : mode === 'gamma' ? spec.throttle! : 0)
+  const gammaOf = (x: number): number => (mode === 'gamma' ? x : spec.gammaRad!)
+  const airbrakeOf = (x: number): number => (mode === 'airbrake' ? x : airbrakeFixed)
   const W = spec.massKg * G
   const scale = { fx: W, fz: W, m: W * P.chordM }
   const out = makeAeroOutput()
@@ -162,9 +205,7 @@ export function trim(spec: TrimSpec): TrimResult {
 
   let residual = Infinity
   for (let iter = 0; iter < 60; iter++) {
-    const gamma = solveThrottle ? spec.gammaRad! : third
-    const throttle = solveThrottle ? third : spec.throttle!
-    const r0 = residuals(spec, alpha, elevator, throttle, gamma, out)
+    const r0 = residuals(spec, alpha, elevator, throttleOf(third), gammaOf(third), out, airbrakeOf(third))
     residual = Math.abs(r0.fx / scale.fx) + Math.abs(r0.fz / scale.fz) + Math.abs(r0.m / scale.m)
     if (residual < 1e-6) break
 
@@ -183,9 +224,7 @@ export function trim(spec: TrimSpec): TrimResult {
       const da = j === 0 ? h[0]! : 0
       const de = j === 1 ? h[1]! : 0
       const dt3 = j === 2 ? h[2]! : 0
-      const g2 = solveThrottle ? spec.gammaRad! : third + dt3
-      const t2 = solveThrottle ? third + dt3 : spec.throttle!
-      const r1 = residuals(spec, alpha + da, elevator + de, t2, g2, out)
+      const r1 = residuals(spec, alpha + da, elevator + de, throttleOf(third + dt3), gammaOf(third + dt3), out, airbrakeOf(third + dt3))
       cols.push({
         fx: (r1.fx - r0.fx) / (h[j]! || 1),
         fz: (r1.fz - r0.fz) / (h[j]! || 1),
@@ -217,9 +256,9 @@ export function trim(spec: TrimSpec): TrimResult {
     else third = Math.min(Math.max(third, -0.35), 0.35)
   }
 
-  const gamma = solveThrottle ? spec.gammaRad! : third
-  const throttle = solveThrottle ? third : spec.throttle!
-  const fin = residuals(spec, alpha, elevator, throttle, gamma, out)
+  const gamma = gammaOf(third)
+  const throttle = throttleOf(third)
+  const fin = residuals(spec, alpha, elevator, throttle, gamma, out, airbrakeOf(third))
   return {
     converged: residual < 1e-4,
     alphaRad: alpha,
@@ -230,6 +269,7 @@ export function trim(spec: TrimSpec): TrimResult {
     thrustN: fin.prop.thrustN,
     shaftPowerW: fin.prop.powerW,
     residual,
+    airbrake: airbrakeOf(third),
   }
 }
 

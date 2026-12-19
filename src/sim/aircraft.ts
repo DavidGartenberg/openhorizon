@@ -12,6 +12,10 @@ import { stepPropulsion, makePropulsionState, type PropulsionState } from './pro
 import { makeTurbofanState, stepTurbofan, windmillDragN, type TurbofanState } from './turbofan'
 import { computeGear, makeGearOutput, type GearInput } from './gear'
 import { isa, casFromTas, kiasFromKcas, G, KT, FT, R_AIR, type AirState } from './atmosphere'
+import { gyroscopicMoment } from './prop-effects'
+import { engineOutYawNm } from './systems/engine-out'
+import { vapourFraction, type SurfaceHumidity } from './weather/humidity'
+import { BrakeThermal, brakeSpecFor } from './systems/brakes'
 import {
   v3, q4, v3set, v3copy, v3cross, qrotate, qrotateInv, qintegrate, qfromEuler,
   qtoEuler, clamp, type Euler,
@@ -60,6 +64,8 @@ export interface FlightData {
   n1Pct: number
   /** Landing gear position, 1 = down/locked (fixed gear is always 1). */
   gearPos: number
+  /** Hottest wheel-brake lining, °C (systems/brakes.ts). */
+  brakeTempC: number
 }
 
 export class Aircraft {
@@ -105,7 +111,10 @@ export class Aircraft {
     // aircraft and gliders cannot boot heavier than their published MTOW.
     this.payloadKg = Math.min(250, Math.max(params.mtowKg - params.emptyMassKg - this.fuelKg, 0))
     this.jetState = params.jet ? makeTurbofanState(params.jet) : null
+    this.brakes = new BrakeThermal(brakeSpecFor(params.mtowKg, !!params.jet))
   }
+  /** Wheel-brake heating and fade (systems/brakes.ts). */
+  readonly brakes: BrakeThermal
 
   readonly controls: Controls = {
     pitch: 0, roll: 0, yaw: 0, throttle: 0, mixture: 1,
@@ -118,6 +127,24 @@ export class Aircraft {
 
   /** Extra wind in NED (from WindModel), applied as air-mass motion. */
   readonly windNed = v3()
+
+  /** Environment / physics-mod hooks (sim/environment). All neutral by
+   *  default, so callers that never set them see bit-identical physics. */
+  readonly env = {
+    /** Parasite-drag increment from airframe ice. */
+    iceCdInc: 0,
+    /** CLmax multiplier from airframe ice (≤ 1). */
+    clMaxFactor: 1,
+    /** Rotational roll gust (rad/s): turbulence + wake vortices. The aero
+     *  model sees the relative roll rate p − rollGustRate. */
+    rollGustRate: 0,
+    /** Runway contamination friction scales. */
+    brakeMuScale: 1,
+    latMuScale: 1,
+    rollingScale: 1,
+    /** Structural failure: −1 left wing, +1 right wing, 0 intact. */
+    wingFailure: 0 as -1 | 0 | 1,
+  }
 
   /** Terrain elevation (m MSL) at frame-local NED (north, east); Phase 2+. */
   groundElevAt: ((n: number, e: number) => number) | null = null
@@ -140,11 +167,19 @@ export class Aircraft {
   /** Fraction of jet engine groups running, set by Captain systems. Shared
    * N1 remains an approximation: no independent spool or asymmetric yaw. */
   jetPowerFactor = 1
+  /** The side whose engine group is out (−1 left, +1 right, 0 none): the
+   *  unbalanced thrust and the dead fan's drag yaw toward it
+   *  (systems/engine-out.ts). */
+  engineDeadSide: -1 | 0 | 1 = 0
 
   /** Intake power multiplier from the carb-ice model (Phase 11b), set by
    *  the systems layer each frame. 1 (default) = clear venturi — injected
    *  engines and all existing callers see identical behavior. */
   intakePowerFactor = 1
+  /** Water vapour from the nearest surface report (null: dry air). Humid
+   *  air is lighter, and the vapour takes a piston engine's oxygen
+   *  (weather/humidity.ts). */
+  humidity: SurfaceHumidity | null = null
 
   /** groundElevAt with a finite guard: a flaky terrain sample (NaN tile
    *  decode) must never reach aero (AGL/ground effect) or gear math —
@@ -159,7 +194,7 @@ export class Aircraft {
     verticalSpeedFpm: 0, headingDeg: 0, pitchDeg: 0, rollDeg: 0,
     alphaDeg: 0, betaDeg: 0, rpm: 0, fuelFlowGph: 0, loadFactorG: 1,
     stallFraction: 0, onGround: false, flapsDeg: 0, shaftPowerW: 0, thrustN: 0,
-    n1Pct: 0, gearPos: 1,
+    n1Pct: 0, gearPos: 1, brakeTempC: 15,
   }
 
   // ---- scratch (no allocation in step) ----
@@ -174,10 +209,14 @@ export class Aircraft {
   private readonly euler: Euler = { yaw: 0, pitch: 0, roll: 0 }
   private readonly aeroOut = makeAeroOutput()
   private readonly gearOut = makeGearOutput()
+  private readonly gyro = { y: 0, z: 0 }
+  /** Static-friction anchors for the gear legs (sim/gear.ts stick-slip). */
+  private readonly gearStick = new Float64Array(9)
   private readonly gearIn: GearInput = {
     posNed: this.posNed, velNed: this.velNed, quat: this.quat, rates: this.rates,
     rudder: 0, brakeLeft: 0, brakeRight: 0, groundZ: 0,
     groundZAt: (n, e) => -this.safeGroundElev(n, e),
+    stick: this.gearStick,
   }
   private readonly aeroIn: AeroInput = {
     rho: 1.225, vAir: 0, alpha: 0, beta: 0, alphaDot: 0, p: 0, q: 0, r: 0,
@@ -208,20 +247,46 @@ export class Aircraft {
   }
 
   /** Place the aircraft on the ground at rest, heading ψ (rad). A tricycle
-   *  sits at the tuned C172 attitude (bit-exact legacy path); a taildragger
-   *  rests three-point at the pitch where mains and tailwheel touch
-   *  together: tanθ = (z_main − z_tail)/(x_main − x_tail) in body frame. */
+   *  sits at its static equilibrium on the struts; a taildragger rests
+   *  three-point at the pitch where mains and tailwheel touch together:
+   *  tanθ = (z_main − z_tail)/(x_main − x_tail) in body frame. */
   spawnOnGround(north: number, east: number, headingRad: number, groundElevM = 0): void {
     const tail = this.P.gear.tail
+    const nose = this.P.gear.nose
     let pitch = 0.03
     let cgHeightM = this.P.gear.mainL.z - 0.07
     if (tail) {
       const main = this.P.gear.mainL
       pitch = Math.atan2(main.z - tail.z, main.x - tail.x)
       cgHeightM = main.z * Math.cos(pitch) - main.x * Math.sin(pitch) - 0.05
+    } else if (nose && nose.x > this.P.gear.mainL.x) {
+      // Static equilibrium: leg loads from the moment balance about the CG,
+      // compressions from the spring rates, then the attitude and height
+      // that put each wheel at its compression. The old fixed 0.03 rad left
+      // the C172 1.7° nose-up of its −1° rest attitude: every ground spawn
+      // began with a 3° nod onto the nose wheel.
+      const main = this.P.gear.mainL, mainR = this.P.gear.mainR
+      const w = this.massKg * G
+      // −A·sinθ + B·cosθ = dNose − dMain, with A = x_n − x_m, B = z_n − z_m.
+      const A = nose.x - main.x, B = nose.z - main.z
+      let dMain = 0
+      pitch = 0
+      // The loads depend on the attitude: the CG sits ~1 m above the wheels,
+      // so a nose-down attitude moves both contacts aft and loads the nose
+      // more. A few fixed-point passes settle it (gain ≪ 1).
+      for (let it = 0; it < 8; it++) {
+        const c = Math.cos(pitch), sn = Math.sin(pitch)
+        const armN = nose.x * c + nose.z * sn, armM = main.x * c + main.z * sn
+        const dNose = (w * (-armM / (armN - armM))) / nose.k
+        dMain = (w * (armN / (armN - armM))) / (main.k + mainR.k)
+        pitch = Math.atan2(B, A) - Math.asin(Math.min(Math.max((dNose - dMain) / Math.hypot(A, B), -1), 1))
+      }
+      cgHeightM = main.z * Math.cos(pitch) - main.x * Math.sin(pitch) - dMain
     }
     qfromEuler(this.quat, headingRad, pitch, 0)
     v3set(this.posNed, north, east, -(groundElevM + cgHeightM))
+    this.gearStick.fill(0) // new position: no static-friction anchors
+    this.brakes.reset(15 + this.isaTempOffsetC - 0.0065 * Math.max(groundElevM, 0))
     v3set(this.velBody, 0, 0, 0)
     v3set(this.rates, 0, 0, 0)
     this.prop.omegaRadS = (700 * Math.PI) / 30
@@ -255,6 +320,14 @@ export class Aircraft {
     if (this.isaTempOffsetC !== 0) {
       this.air.temperatureK += this.isaTempOffsetC
       this.air.densityKgM3 = this.air.pressurePa / (R_AIR * this.air.temperatureK)
+      // Mach (jet thrust and drag rise) follows the real temperature, as trim does.
+      this.air.speedOfSoundMs = Math.sqrt(1.4 * R_AIR * this.air.temperatureK)
+    }
+    let humidPower = 1
+    if (this.humidity) {
+      const f = vapourFraction(this.humidity, this.air.pressurePa, this.air.temperatureK)
+      this.air.densityKgM3 *= 1 - 0.378 * f
+      humidPower = 1 - f
     }
     const rho = this.air.densityKgM3
 
@@ -267,11 +340,23 @@ export class Aircraft {
       this.velBody.z - this.windBody.z,
     )
     const vAir = Math.max(Math.hypot(this.vAirBody.x, this.vAirBody.y, this.vAirBody.z), 0.001)
-    const alpha = Math.atan2(this.vAirBody.z, Math.max(this.vAirBody.x, 0.5))
+    // Full-range angle of attack: reversed flow (a tailwind over the ramp,
+    // a tailslide) is α ≈ ±180°, not "flow from below". The old
+    // max(u, 0.5 m/s) floor read a 40-kt tailwind on a parked C172 as α ≈
+    // 85°: flat-plate drag shoved it past its brakes and the pitching moment
+    // stood it on its nose. Near standstill the in-plane velocity is
+    // regularised (as the floor did) so α stays quiet; above 2 m/s it is
+    // the plain atan2 — bit-identical for all forward flight.
+    const uA = this.vAirBody.x, wA = this.vAirBody.z
+    const vIn = Math.hypot(uA, wA)
+    const alpha = Math.atan2(wA, vIn < 2 ? uA + 0.5 * (1 - vIn / 2) : uA)
     const beta = Math.asin(clamp(this.vAirBody.y / vAir, -1, 1))
 
-    // Filtered alpha-dot (downwash lag terms).
-    const alphaDotRaw = (alpha - this.alphaPrev) / dt
+    // Filtered alpha-dot (downwash lag terms), unwrapped across ±180°.
+    let dAlpha = alpha - this.alphaPrev
+    if (dAlpha > Math.PI) dAlpha -= 2 * Math.PI
+    else if (dAlpha < -Math.PI) dAlpha += 2 * Math.PI
+    const alphaDotRaw = dAlpha / dt
     this.alphaDotFilt += clamp(alphaDotRaw - this.alphaDotFilt, -50 * dt, 50 * dt)
     this.alphaPrev = alpha
 
@@ -304,6 +389,7 @@ export class Aircraft {
     // C172S args exist for external callers/tests — if the 6-DOF relied on
     // the default, every fleet member would silently fly a C172 (§1).
     let mach = 0
+    let engineOutYaw = 0
     if (this.P.jet && this.jetState) {
       // Jet path: turbofan drives the shared `prop` output struct so the
       // force assembly / fuel / data plumbing below is powerplant-agnostic.
@@ -321,7 +407,16 @@ export class Aircraft {
         this.prop.thrustN *= 1 - this.reversePos * (1 + this.P.reversers.effectiveness)
       }
       // Dead groups drag in either reverser position; never reverse drag into thrust.
-      this.prop.thrustN -= windmillDragN(rho, vAir, this.P.jet) * (running ? 1 - powerFactor : 1)
+      const liveThrustN = this.prop.thrustN
+      const deadDragN = windmillDragN(rho, vAir, this.P.jet) * (running ? 1 - powerFactor : 1)
+      this.prop.thrustN -= deadDragN
+      // One side's group out: the live thrust no longer balanced across the
+      // centreline (a twin's whole live engine; a quad's opposite pair) and
+      // the dead fans' drag yaw the nose toward the dead side.
+      if (this.engineDeadSide !== 0 && running && powerFactor < 1) {
+        const unbalanced = (liveThrustN * Math.min(powerFactor, 1 - powerFactor)) / powerFactor
+        engineOutYaw = engineOutYawNm(this.engineDeadSide, unbalanced, deadDragN, this.P.spanM, this.P.jet.engines)
+      }
       this.prop.torqueNm = 0
       this.prop.fuelFlowKgS = this.jetState.fuelFlowKgS * powerFactor
       this.prop.shaftPowerW = Math.max(this.jetState.thrustN * powerFactor * vAir, 0)
@@ -331,7 +426,7 @@ export class Aircraft {
       stepPropulsion(
         this.prop, dt, c.throttle, c.mixture, rho,
         Math.max(this.vAirBody.x, 0), this.fuelKg > 0.5 && this.engineRunning,
-        this.P, this.intakePowerFactor,
+        this.P, this.intakePowerFactor * humidPower,
       )
     }
     this.fuelKg = Math.max(this.fuelKg - this.prop.fuelFlowKgS * dt, 0)
@@ -343,7 +438,7 @@ export class Aircraft {
     ai.alpha = alpha
     ai.beta = beta
     ai.alphaDot = this.alphaDotFilt
-    ai.p = this.rates.x
+    ai.p = this.rates.x - this.env.rollGustRate
     ai.q = this.rates.y
     ai.r = this.rates.z
     // Trim-tab aircraft: tab + elevator share the surface — total clamps to
@@ -372,8 +467,9 @@ export class Aircraft {
     ai.propTorqueNm = this.prop.torqueNm
     ai.mach = mach
     ai.extraCd = (this.P.gearRetractable ? this.P.gearRetractable.dCdExtended * this.gearPos : 0) +
-      (this.P.spoilers ? this.P.spoilers.dCd * this.spoilerPos : 0)
+      (this.P.spoilers ? this.P.spoilers.dCd * this.spoilerPos : 0) + this.env.iceCdInc
     ai.extraClDump = this.P.spoilers ? this.P.spoilers.dCl * this.spoilerPos : 0
+    ai.clMaxFactor = this.env.clMaxFactor
     const groundElev = this.safeGroundElev(this.posNed.x, this.posNed.y)
     ai.heightAglM = altM - groundElev
     this.data.aglFt = ai.heightAglM / FT
@@ -382,6 +478,21 @@ export class Aircraft {
     v3copy(this.force, this.aeroOut.force)
     this.force.x += this.prop.thrustN
     v3copy(this.moment, this.aeroOut.moment)
+    this.moment.z += engineOutYaw
+    // Propeller gyroscopics (prop-effects.ts): H × Ω on the airframe.
+    if (!this.P.jet && this.P.propDiameterM > 0 && this.prop.omegaRadS > 0) {
+      gyroscopicMoment(this.P.rotInertiaKgM2, this.prop.omegaRadS, this.rates.y, this.rates.z, this.gyro)
+      this.moment.y += this.gyro.y
+      this.moment.z += this.gyro.z
+    }
+    if (this.env.wingFailure !== 0) {
+      // One wing gone: half the lift is lost, and the remaining wing's lift
+      // (centre of pressure ≈ 42% semi-span) rolls the airplane toward the
+      // failed side.
+      const lift = -this.aeroOut.force.z
+      this.force.z += 0.5 * lift
+      this.moment.x += this.env.wingFailure * 0.5 * lift * 0.42 * (this.P.spanM / 2)
+    }
 
     // ---- gear ----
     qrotate(this.velNed, this.quat, this.velBody)
@@ -389,7 +500,13 @@ export class Aircraft {
       this.gearIn.rudder = c.yaw
       this.gearIn.brakeLeft = c.brakeLeft
       this.gearIn.brakeRight = c.brakeRight
+      this.gearIn.brakeMuScale = this.env.brakeMuScale
+      this.gearIn.latMuScale = this.env.latMuScale
+      this.gearIn.rollingScale = this.env.rollingScale
+      this.gearIn.brakeFadeLeft = this.brakes.fade[0]
+      this.gearIn.brakeFadeRight = this.brakes.fade[1]
       computeGear(this.gearIn, this.gearOut, this.P)
+      this.brakes.step(dt, this.gearOut.brakePowerLeftW ?? 0, this.gearOut.brakePowerRightW ?? 0, vAir, this.air.temperatureK - 273.15)
       this.force.x += this.gearOut.force.x
       this.force.y += this.gearOut.force.y
       this.force.z += this.gearOut.force.z
@@ -401,6 +518,8 @@ export class Aircraft {
       // (no belly-slide model — honest simplification, recorded).
       this.gearOut.onGround = false
       this.gearOut.maxCompressionM = 0
+      // Stowed in the wheel well: no braking, no cooling airflow.
+      this.brakes.step(dt, 0, 0, 0, this.air.temperatureK - 273.15)
       // Belly height, not CG height: a heavy's CG sits metres above its
       // skin, so the old 0.3 m CG test let it sink visibly through the
       // runway before "crashing". Belly ≈ 45% of the main-gear leg below
@@ -495,6 +614,7 @@ export class Aircraft {
     d.flapsDeg = this.flapsDeg
     d.shaftPowerW = this.prop.shaftPowerW
     d.thrustN = this.prop.thrustN
+    d.brakeTempC = this.brakes.maxTempC
   }
 
   /** Set full state for a trimmed flight condition (used by trim/tests). */
@@ -502,6 +622,8 @@ export class Aircraft {
     tasMs: number, alphaRad: number, altM: number, headingRad: number,
     gammaRad: number, elevatorTrimRad: number, throttle: number, rpm: number,
   ): void {
+    this.gearStick.fill(0)
+    this.brakes.reset(15 + this.isaTempOffsetC - 0.0065 * Math.max(altM, 0))
     qfromEuler(this.quat, headingRad, alphaRad + gammaRad, 0)
     v3set(this.velBody, tasMs * Math.cos(alphaRad), 0, tasMs * Math.sin(alphaRad))
     v3set(this.posNed, 0, 0, -altM)

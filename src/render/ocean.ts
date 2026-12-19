@@ -2,11 +2,18 @@ import * as THREE from 'three'
 import { seaState } from '../sim/weather/sea-state'
 import { SKY_LOOKUP } from './atmosphere-shader'
 
+/** Opaque draw order of the sea: after the terrain rings (renderOrder = zoom,
+ *  at most 20) and airport ground paint (20-22), so land already in the depth
+ *  buffer rejects the 800 km sea plane before its shader runs; before the sky
+ *  dome (SKY_DRAW_ORDER). */
+export const SEA_DRAW_ORDER = 40
+
 /** Wind-driven deep-water wave spectrum with filtered normals, dielectric
  * Fresnel and the same HDR atmosphere used by the sky and aircraft reflections.
  * Sea remains a flat visual surface: no bathymetry or water-landing dynamics. */
 export class Ocean {
   private readonly material: THREE.ShaderMaterial
+  readonly mesh: THREE.Mesh
 
   constructor(scene: THREE.Scene, sky: THREE.Texture) {
     this.material = new THREE.ShaderMaterial({
@@ -82,6 +89,13 @@ export class Ocean {
           float spec = min(20.0, distribution*geometry*f/(4.0*nv+0.001));
           float low = 1.0-smoothstep(0.0,0.4,l.y);
           color += vec3(1.0,1.0-0.35*low,1.0-0.65*low)*spec*3.2*uDayness*uSunTransmission;
+          // Subsurface scattering: looking toward a low sun, light that enters
+          // the back of steep, thin wave crests leaves through their face as
+          // a blue-green glow.
+          vec3 lh = normalize(vec3(l.x, 0.0, l.z) + vec3(1e-5));
+          float back = pow(clamp(dot(-v, lh), 0.0, 1.0), 4.0) * (1.0 - smoothstep(0.15, 0.6, l.y));
+          float steep = smoothstep(0.06, 0.32, length(slope));
+          color += vec3(0.015, 0.11, 0.09) * back * steep * (1.0 - fresnel) * uDayness * uSunTransmission * 2.2;
           float crest = smoothstep(0.24,0.5,length(slope));
           float breakup = 0.5+0.5*sin(dot(p,vec2(0.37,0.61))+uTime*0.8);
           float foam = uWhitecap*crest*breakup*exp(-footprint*0.2);
@@ -100,8 +114,13 @@ export class Ocean {
         }
       `,
     })
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(800_000, 800_000), this.material)
+    const mesh = this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(800_000, 800_000), this.material)
     mesh.rotation.x = -Math.PI/2
+    mesh.renderOrder = SEA_DRAW_ORDER
+    // Strict depth test: drawn after the land now, the sea must still lose
+    // exact ties with terrain at sea level (beaches, flat coast), as it did
+    // when it was drawn first.
+    this.material.depthFunc = THREE.LessDepth
     scene.add(mesh)
   }
 
