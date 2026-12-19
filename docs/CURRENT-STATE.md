@@ -22,6 +22,15 @@ review decision; #6, #8 and #10 have no configured checks. PRs #6 and #8 have
 no new source changes in this follow-up. GitHub reports ten Dependabot alerts
 on default `main` (4 critical, 2 high, 4 moderate); PR #6 remains open.
 
+Local commit `3cfa466ded025d1ccbeda697e2c65c6304f71570` adds the installed A330
+`PFD_background`, normal-law pitch ladder and dynamic horizon at measured ACF
+positions. The live simulator and standalone QA page now share the same PFD
+entry point. Browser QA covered A333, fitted A320 and fitted A388: each loaded
+18 objects and 775 controls with zero warnings; A388 day and night rendered.
+The PFD still uses OpenHorizon's live-data drawing for the tapes and modes;
+the Airbus PFD/ND/EWD are not pixel-identical to X-Plane. This code commit and
+its handoff are not yet pushed or checked by CI.
+
 Audited **2026-12-18** in a detached follow-up checkout based on PR #9 remote
 head `09b3a6de4428588132a2f73c2ca6decf6234f715`. Local commits include the
 worker-cap change (`2ef898e`), reviewed AP altitude-capture fix
@@ -150,6 +159,10 @@ Commands used the repo Node toolchain (`~/.local/node/bin` on PATH).
 | ECAM follow-up `npm run validate` | PASS | 589 passed and 4 skipped |
 | ECAM follow-up `npm run build` | PASS | TypeScript and Vite; 208 modules, 1,016.82 kB app chunk exceeds the existing 850 kB warning threshold |
 | ECAM + Boeing artwork focused tests | PASS | 2 files, 14 passed |
+| Airbus PFD follow-up `npm test` | PASS | 195 files, 2,643 passed and 4 skipped |
+| Airbus PFD follow-up `npm run validate` | PASS | 589 passed and 4 skipped |
+| Airbus PFD follow-up `npm run build` | PASS | TypeScript and Vite; 208 modules, 1,017.86 kB app chunk exceeds the existing 850 kB warning threshold |
+| Airbus PFD browser QA | PASS | A333/A320/A388: 18 objects, 775 controls, zero warnings; A388 day and night rendered |
 
 Keep the untracked DG800 files in the original user checkout preserved and out
 of commits. They still have five known failing assertions and cause local
@@ -165,7 +178,7 @@ Queried with `gh pr list` on 2026-12-18 after the push:
 
 | PR | Remote head | State/checks | Required next step |
 |---|---|---|---|
-| #9, simulator work | `8f8564a8c381cd02b25a4674d43d934dc0706c8a` | MERGEABLE; exact-head `verify` passed; no blocking review | Airbus screen fidelity, full-fleet visual and material acceptance remain incomplete |
+| #9, simulator work | `8f8564a8c381cd02b25a4674d43d934dc0706c8a` | Last verified head MERGEABLE; new PFD commit is local and needs push/CI | Airbus screen fidelity, full-fleet visual and material acceptance remain incomplete |
 | #8, shell UI | `dd97d411e12a29ad867b65f5a9da3a39f4288d66` | CLEAN and MERGEABLE; no checks configured | Its head is an ancestor of #9; no merge requested |
 | #6, Vitest 4 update | `ab9489fc414b48cd7199f1ad6c0f22368217ea57` | CLEAN and MERGEABLE; no checks configured on its base | Isolated full gates and zero-vulnerability audit passed; no merge requested |
 
@@ -193,8 +206,9 @@ installed X-Plane asset bytes or derived artwork; they stream locally through
   native FCU glyphs, correct Boeing spoiler/old-shader paint, stabilize vertical
   mode capture, bound Vitest workers/timeouts and import the installed fixed-wing
   types. These changes were pushed through `ca1a7d4`. The ECAM fuel-flow
-  correction is now committed locally as `f9df5ff` and needs an upstream push
-  and exact-head CI check. Do not stage `tests/dg800-*.test.ts`.
+  correction was pushed at `f681c85`; the new PFD artwork commit `3cfa466` is
+  local and needs an upstream push and exact-head CI check. Do not stage
+  `tests/dg800-*.test.ts`.
 - The goal's fleet-wide texture requirement is incomplete. Non-A333 Airbus
   exteriors still retain procedural paint; some other types still use procedural
   fallbacks or scaled exterior donors. The A330 exterior has several separately
