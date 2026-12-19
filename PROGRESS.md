@@ -3512,6 +3512,7 @@ See `docs/atc-radio.md`. What changed:
 - Verification on the exact source commit: focused Airbus ECAM/Boeing artwork tests passed (14); `npm test` passed (195 files, 2,642 passed, 4 skipped); `npm run validate` passed (589 passed, 4 skipped); `npm run build` passed (208 modules; existing 850 kB chunk warning, 1,016.82 kB output chunk). `git diff --check` passed before commit.
 - Pushed with the updated handoff to PR #9 (`f681c85`). Exact-head GitHub CI passed type-check, unit/closed-loop tests, validation and production build: https://github.com/DavidGartenberg/openhorizon/actions/runs/50444147363. The open-PR audit found #6/#8/#9/#10 MERGEABLE with no blocking reviews; #6/#8/#10 have no configured checks. GitHub reported ten Dependabot alerts on default `main` (4 critical, 2 high, 4 moderate). Pixel-identical Airbus PFD/ND/EWD and full fleet visual acceptance remain open; the user's 5173 flight was not reloaded.
 - The final documentation-only update is pushed at `8f8564a`; exact-head CI passed all stages: https://github.com/DavidGartenberg/openhorizon/actions/runs/50444310629.
+- The PFD code and handoff were pushed to PR #9; exact remote head `61527059bfb36069f431480950db04ae4f39de01` passed exact-head GitHub CI (type-check, unit/closed-loop tests, validation, production build): https://github.com/DavidGartenberg/openhorizon/actions/runs/50445886347. PR #9 remains MERGEABLE. The refreshed open-PR audit still shows #6/#8/#9/#10 MERGEABLE without blocking review decisions.
 
 ### Native Airbus PFD art integration (2026-12-18)
 

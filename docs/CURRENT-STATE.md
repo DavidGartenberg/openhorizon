@@ -28,8 +28,9 @@ positions. The live simulator and standalone QA page now share the same PFD
 entry point. Browser QA covered A333, fitted A320 and fitted A388: each loaded
 18 objects and 775 controls with zero warnings; A388 day and night rendered.
 The PFD still uses OpenHorizon's live-data drawing for the tapes and modes;
-the Airbus PFD/ND/EWD are not pixel-identical to X-Plane. This code commit and
-its handoff are not yet pushed or checked by CI.
+the Airbus PFD/ND/EWD are not pixel-identical to X-Plane. The code and handoff
+are published in PR #9; its exact-head `verify` passed all stages in run
+[50445886347](https://github.com/DavidGartenberg/openhorizon/actions/runs/50445886347).
 
 Audited **2026-12-18** in a detached follow-up checkout based on PR #9 remote
 head `09b3a6de4428588132a2f73c2ca6decf6234f715`. Local commits include the
@@ -178,10 +179,12 @@ Queried with `gh pr list` on 2026-12-18 after the push:
 
 | PR | Remote head | State/checks | Required next step |
 |---|---|---|---|
-| #9, simulator work | `8f8564a8c381cd02b25a4674d43d934dc0706c8a` | Last verified head MERGEABLE; new PFD commit is local and needs push/CI | Airbus screen fidelity, full-fleet visual and material acceptance remain incomplete |
+| #9, simulator work | `61527059bfb36069f431480950db04ae4f39de01` | MERGEABLE; exact-head `verify` passed; no blocking review | Airbus screen fidelity, full-fleet visual and material acceptance remain incomplete |
 | #8, shell UI | `dd97d411e12a29ad867b65f5a9da3a39f4288d66` | CLEAN and MERGEABLE; no checks configured | Its head is an ancestor of #9; no merge requested |
 | #6, Vitest 4 update | `ab9489fc414b48cd7199f1ad6c0f22368217ea57` | CLEAN and MERGEABLE; no checks configured on its base | Isolated full gates and zero-vulnerability audit passed; no merge requested |
 
+The exact-head CI run for the Airbus PFD follow-up is
+[here](https://github.com/DavidGartenberg/openhorizon/actions/runs/50445886347).
 The exact-head CI run for the ECAM code change is
 [here](https://github.com/DavidGartenberg/openhorizon/actions/runs/50444147363);
 the final docs-only head also passed
@@ -206,8 +209,8 @@ installed X-Plane asset bytes or derived artwork; they stream locally through
   native FCU glyphs, correct Boeing spoiler/old-shader paint, stabilize vertical
   mode capture, bound Vitest workers/timeouts and import the installed fixed-wing
   types. These changes were pushed through `ca1a7d4`. The ECAM fuel-flow
-  correction was pushed at `f681c85`; the new PFD artwork commit `3cfa466` is
-  local and needs an upstream push and exact-head CI check. Do not stage
+  correction was pushed at `f681c85`; the PFD artwork commit `3cfa466` and
+  handoff were pushed through `6152705`, whose exact-head CI passed. Do not stage
   `tests/dg800-*.test.ts`.
 - The goal's fleet-wide texture requirement is incomplete. Non-A333 Airbus
   exteriors still retain procedural paint; some other types still use procedural
