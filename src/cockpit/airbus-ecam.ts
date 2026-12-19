@@ -21,10 +21,10 @@ export function drawNativeEcam(c: CanvasRenderingContext2D, d: BoeingEicasInput,
     const image = art[id]!, width = image.naturalWidth / frames, height = image.naturalHeight
     c.drawImage(image, frame * width, 0, width, height, x - width / 2, 768 - y - height / 2, width, height)
   }
-  const digits = (id: 'fuel' | 'n1' | 'egt' | 'flow', x: number, y: number, value: number, count: number, decimal = false) => {
+  const digits = (id: 'fuel' | 'n1' | 'egt' | 'flow', x: number, y: number, value: number, count: number, decimal = false, divisor = 1) => {
     if (!Number.isFinite(value)) { sprite('missing', x, y); return }
     const image = art[id]!, w = image.naturalWidth / 16, h = image.naturalHeight / count
-    const n = Math.min(10 ** count - 1, Math.max(0, Math.round(value * (decimal ? 10 : 1))))
+    const n = Math.min(10 ** count - 1, Math.max(0, Math.round(value / divisor * (decimal ? 10 : 1))))
     const figures = String(n).padStart(decimal ? 2 : 1, '0').padStart(count)
     let left = x - (count * w + (decimal ? 9 : 0)) / 2
     for (let i = 0; i < count; i++) {
@@ -57,7 +57,7 @@ export function drawNativeEcam(c: CanvasRenderingContext2D, d: BoeingEicasInput,
     sprite('window', x, 602)
     digits('egt', x - 1, 602.5, egt, 4)
     digits('n1', x + 20, 517.5, n1, 4, true)
-    digits('flow', outer, 586.5, d.ffKgH[i]!, 5)
+    digits('flow', outer, 586.5, d.ffKgH[i]!, 5, false, 10)
     sprite('missing', x + 16.5, 674.5) // EPR and N3 have no simulation inputs.
     sprite('missing', i === 0 ? 1075 : 1485, 531)
     if (d.reverse) sprite('reverse', x + 4, 699, 2, 1)
